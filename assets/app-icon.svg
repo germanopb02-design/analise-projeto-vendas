@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-label="WhatsApp Multi Dispatcher">
+  <defs>
+    <linearGradient id="bg" x1="24" y1="20" x2="232" y2="236" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#00b68d"/>
+      <stop offset="1" stop-color="#006b5c"/>
+    </linearGradient>
+  </defs>
+  <rect x="6" y="6" width="244" height="244" rx="58" fill="url(#bg)"/>
+  <rect x="7" y="7" width="242" height="242" rx="57" fill="none" stroke="#ffffff" stroke-opacity=".16" stroke-width="2"/>
+  <path d="M48 76a22 22 0 0 1 22-22h102a22 22 0 0 1 22 22v58a22 22 0 0 1-22 22h-54l-31 25v-25H70a22 22 0 0 1-22-22V76z" fill="#fff" opacity=".28"/>
+  <path d="M77 102a24 24 0 0 1 24-24h92a24 24 0 0 1 24 24v58a24 24 0 0 1-24 24h-51l-34 27v-27h-7a24 24 0 0 1-24-24v-58z" fill="#fff"/>
+  <path d="m108 184-34 27v-27h34z" fill="#fff"/>
+  <circle cx="125" cy="130" r="8" fill="#00a884"/>
+  <circle cx="151" cy="130" r="8" fill="#00a884"/>
+  <circle cx="177" cy="130" r="8" fill="#00a884"/>
+  <path d="M121 157h62" stroke="#00a884" stroke-width="8" stroke-linecap="round" opacity=".8"/>
+</svg>

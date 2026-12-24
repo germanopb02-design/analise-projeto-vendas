@@ -1,0 +1,1876 @@
+/* Design system compartilhado — carregado por último para unificar todas as abas. */
+:root {
+  --font: Inter, "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif;
+  --mono: "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+  --bg: #0b141a;
+  --surface: #111b21;
+  --surface-1: #162229;
+  --surface-2: #202c33;
+  --surface-3: #0f181e;
+  --border: #2a3942;
+  --border-soft: #34444e;
+  --text: #e9edef;
+  --muted: #aebac1;
+  --muted-2: #8696a0;
+  --text-muted: var(--muted);
+  --primary: #00a884;
+  --primary-hover: #029b7d;
+  --primary-soft: rgba(0, 168, 132, 0.13);
+  --success: #25d366;
+  --success-soft: rgba(37, 211, 102, 0.12);
+  --danger: #f15c6d;
+  --danger-hover: #e3485b;
+  --warning: #f0b45a;
+  --info: #53bdeb;
+  --radius-sm: 8px;
+  --radius-md: 10px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.16);
+  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.16);
+  --focus: 0 0 0 3px rgba(0, 168, 132, 0.18);
+  /* Estados semânticos padronizados (dark). */
+  --success-border: rgba(37, 211, 102, 0.28);
+  --warning-soft: rgba(240, 180, 90, 0.12);
+  --warning-border: rgba(240, 180, 90, 0.30);
+  --danger-soft: rgba(241, 92, 109, 0.12);
+  --danger-border: rgba(241, 92, 109, 0.32);
+  --info-soft: rgba(83, 189, 235, 0.12);
+  --info-border: rgba(83, 189, 235, 0.32);
+  --pending: #9aa3b2;
+  --pending-soft: rgba(134, 150, 160, 0.10);
+  --pending-border: rgba(134, 150, 160, 0.24);
+  --accent-purple: #c4b5fd;
+  --accent-purple-soft: rgba(196, 181, 253, 0.12);
+  --accent-purple-border: rgba(196, 181, 253, 0.30);
+  --accent-cyan: #22d3ee;
+  --accent-cyan-soft: rgba(34, 211, 238, 0.10);
+  --accent-cyan-border: rgba(34, 211, 238, 0.32);
+  --elev-card: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 12px 28px -22px rgba(0, 0, 0, 0.65);
+  --elev-pop: 0 18px 44px -16px rgba(0, 0, 0, 0.55);
+  color-scheme: dark;
+}
+/* Identidade de contexto: Vendas usa o verde da marca; Lojas usa azul-info.
+   --ctx guia navegação e indicadores; --primary segue nas ações. */
+:root, [data-context="vendas"] {
+  --ctx: #00a884;
+  --ctx-hover: #029b7d;
+  --ctx-strong: #25d366;
+  --ctx-on: #ffffff;
+  --ctx-soft: rgba(0, 168, 132, 0.13);
+  --ctx-border: rgba(0, 168, 132, 0.32);
+  --ctx-focus: 0 0 0 3px rgba(0, 168, 132, 0.18);
+}
+[data-context="lojas"] {
+  --ctx: #53bdeb;
+  --ctx-hover: #38a9dd;
+  --ctx-strong: #53bdeb;
+  --ctx-on: #052531;
+  --ctx-soft: rgba(83, 189, 235, 0.14);
+  --ctx-border: rgba(83, 189, 235, 0.38);
+  --ctx-focus: 0 0 0 3px rgba(83, 189, 235, 0.20);
+}
+[data-theme="light"] {
+  --bg: #f3f6f5;
+  --surface: #ffffff;
+  --surface-1: #f7f9f8;
+  --surface-2: #edf1ef;
+  --surface-3: #f5f7f6;
+  --border: #dfe6e3;
+  --border-soft: #c9d4cf;
+  --text: #111b21;
+  --muted: #52636c;
+  --muted-2: #708189;
+  --text-muted: var(--muted);
+  --primary: #008069;
+  --primary-hover: #006b58;
+  --primary-soft: rgba(0, 128, 105, 0.10);
+  --success: #128c5e;
+  --success-soft: rgba(18, 140, 94, 0.10);
+  --danger: #c43e50;
+  --danger-hover: #a92f40;
+  --warning: #a8600a;
+  --info: #027eb5;
+  --shadow-sm: 0 1px 2px rgba(17, 27, 33, 0.05);
+  --shadow-md: 0 8px 24px rgba(17, 27, 33, 0.07);
+  /* Estados semânticos padronizados (light). */
+  --success-border: rgba(18, 140, 94, 0.32);
+  --warning-soft: rgba(168, 96, 10, 0.10);
+  --warning-border: rgba(168, 96, 10, 0.32);
+  --danger-soft: rgba(196, 62, 80, 0.10);
+  --danger-border: rgba(196, 62, 80, 0.34);
+  --info-soft: rgba(2, 126, 181, 0.11);
+  --info-border: rgba(2, 126, 181, 0.34);
+  --pending: #64748b;
+  --pending-soft: rgba(112, 129, 137, 0.12);
+  --pending-border: rgba(112, 129, 137, 0.28);
+  --accent-purple: #7c3aed;
+  --accent-purple-soft: rgba(124, 58, 237, 0.10);
+  --accent-purple-border: rgba(124, 58, 237, 0.30);
+  --accent-cyan: #0e7490;
+  --accent-cyan-soft: rgba(14, 116, 144, 0.10);
+  --accent-cyan-border: rgba(14, 116, 144, 0.30);
+  --elev-card: 0 1px 2px rgba(17, 27, 33, 0.05), 0 12px 26px -20px rgba(17, 27, 33, 0.16);
+  --elev-pop: 0 18px 40px -14px rgba(17, 27, 33, 0.22);
+  /* Contexto no tema claro. */
+  --ctx: #008069;
+  --ctx-hover: #006b58;
+  --ctx-strong: #008069;
+  --ctx-on: #ffffff;
+  --ctx-soft: rgba(0, 128, 105, 0.10);
+  --ctx-border: rgba(0, 128, 105, 0.30);
+  --ctx-focus: 0 0 0 3px rgba(0, 128, 105, 0.16);
+  color-scheme: light;
+}
+[data-theme="light"][data-context="lojas"] {
+  --ctx: #027eb5;
+  --ctx-hover: #026a94;
+  --ctx-strong: #027eb5;
+  --ctx-on: #ffffff;
+  --ctx-soft: rgba(2, 126, 181, 0.11);
+  --ctx-border: rgba(2, 126, 181, 0.34);
+  --ctx-focus: 0 0 0 3px rgba(2, 126, 181, 0.17);
+}
+html { font-family: var(--font); font-size: 14px; }
+body { background: var(--bg); color: var(--text); font-family: var(--font); font-size: 14px; line-height: 1.45; }
+button, input, textarea, select { font-family: inherit; }
+button, a, input, textarea, select { -webkit-tap-highlight-color: transparent; }
+button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px solid var(--ctx); outline-offset: 2px; }
+h1, h2, h3, h4, strong { letter-spacing: -0.012em; }
+p, .hint, .field-meta, .card-head p, .panel-head p { line-height: 1.5; overflow-wrap: anywhere; }
+input[type="number"], .metric-value, .msg-time, .conv-item-time, .phone-cell, .time-cell,
+.account-phone-value, .account-stats strong, .participant-phone, .conv-chat-phone { font-variant-numeric: tabular-nums; }
+svg { flex-shrink: 0; }
+.topbar { display: grid; grid-template-columns: minmax(190px, 1fr) auto auto; height: 76px; gap: 16px; padding: 0 20px; background: var(--surface); border-bottom: 1px solid var(--border); }
+.brand { gap: 11px; }
+.brand-icon { width: 42px; height: 42px; padding: 0; overflow: hidden; border: 1px solid var(--ctx-border); border-radius: 12px; background: var(--ctx-soft); box-shadow: var(--shadow-sm); }
+.brand-app-icon { display: block; width: 100%; height: 100%; object-fit: cover; }
+.brand-text { display: flex; min-width: 0; flex-direction: column; gap: 2px; }
+.brand-text h1 { font-size: 15px; font-weight: 700; line-height: 1.25; }
+.brand-text p { color: var(--muted); font-size: 11px; line-height: 1.3; }
+.metrics { grid-template-columns: repeat(3, minmax(102px, 124px)); gap: 8px; }
+.metric { height: 44px; padding: 0 12px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-2); box-shadow: var(--shadow-sm); }
+.metric-label { color: var(--muted-2); font-size: 9px; font-weight: 700; letter-spacing: .065em; }
+.metric-value { font-size: 14px; font-weight: 700; }
+.topbar-actions { gap: 8px; }
+.context-toggle, .theme-btn { border-radius: var(--radius-sm); }
+.context-toggle { height: 36px; padding: 0 13px; gap: 7px; border-color: var(--ctx-border); background: var(--ctx-soft); color: var(--ctx); font-size: 12px; font-weight: 700; }
+.context-toggle::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--ctx); box-shadow: 0 0 0 3px var(--ctx-soft); flex-shrink: 0; }
+.context-toggle:hover:not(:disabled) { border-color: var(--ctx); }
+.theme-btn { width: 34px; height: 34px; }
+.theme-btn.active { background: var(--primary); border-color: var(--primary); }
+.tabs { gap: 7px; padding: 8px 20px; background: var(--surface); border-bottom: 1px solid var(--border); }
+.tab { height: 40px; gap: 7px; padding: 0 11px; border: 1px solid transparent; border-radius: var(--radius-sm); color: var(--muted); font-size: 12px; font-weight: 600; }
+.tab svg { width: 16px; height: 16px; color: var(--muted-2); }
+.tab:hover { background: var(--surface-2); color: var(--text); }
+.tab.active { border-color: var(--ctx-border); background: var(--ctx-soft); color: var(--ctx); }
+.tab.active svg { color: var(--ctx); }
+.badge { min-width: 20px; height: 20px; background: var(--surface-2); color: var(--muted); font-size: 10px; }
+.tab.active .badge { background: var(--ctx-soft); color: var(--ctx); }
+.content { padding: 16px 18px 18px; }
+.tab-panel { padding: 2px 0 16px; }
+.panel-head { align-items: flex-end; gap: 16px; margin-bottom: 16px; }
+.panel-head h2 { font-size: 22px; font-weight: 700; line-height: 1.25; letter-spacing: -.035em; }
+.panel-head p { max-width: 72ch; margin-top: 5px; color: var(--muted); font-size: 12px; }
+.card { border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--shadow-sm); }
+.card-head { margin-bottom: 14px; }
+.card-head h3 { font-size: 15px; font-weight: 700; line-height: 1.3; }
+.card-head p { margin-top: 4px; color: var(--muted); font-size: 12px; }
+.card-head-split { align-items: flex-start; }
+.btn, .btn-primary, .btn-secondary { height: 36px; padding: 0 13px; border-radius: var(--radius-sm); font-size: 12px; font-weight: 600; letter-spacing: 0; }
+.btn svg { width: 16px; height: 16px; }
+.btn-primary { border-color: var(--primary); background: var(--primary); color: #fff; box-shadow: var(--shadow-sm); }
+.btn-primary:hover:not(:disabled) { border-color: var(--primary-hover); background: var(--primary-hover); }
+.btn-ghost, .btn-secondary { border-color: var(--border); background: var(--surface-2); color: var(--text); }
+.btn-ghost:hover:not(:disabled), .btn-secondary:hover:not(:disabled) { border-color: var(--border-soft); background: var(--surface-1); color: var(--text); }
+.btn-danger { border-color: rgba(241,92,109,.35); background: rgba(241,92,109,.10); color: var(--danger); }
+.btn-danger:hover:not(:disabled) { border-color: var(--danger); background: var(--danger); color: #fff; }
+.btn-sm { height: 32px; }
+.btn-xs { height: 28px; }
+.btn-icon { border-radius: var(--radius-sm); }
+.queue-run-controls .btn { height: 36px; padding: 0 14px; font-size: 12px; }
+.input { min-height: 40px; padding: 9px 11px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-3); color: var(--text); font-size: 13px; line-height: 1.45; }
+.input:hover { border-color: var(--border-soft); }
+.input:focus { border-color: var(--ctx); box-shadow: var(--ctx-focus); }
+.input::placeholder, textarea.input::placeholder { color: var(--muted-2); opacity: .88; }
+.field-label, .field label { color: var(--muted); font-size: 12px; font-weight: 600; line-height: 1.35; }
+.field-meta, .hint { color: var(--muted); font-size: 11px; }
+.field-row { gap: 12px; }
+.composer, .queue-panel, .settings-card { padding: 16px; }
+.composer-scroll { gap: 12px; }
+.import-bar { gap: 10px; }
+.btn-import-square { min-height: 104px; border-radius: var(--radius-lg); }
+.data-table { font-size: 12px; }
+.data-table th, .data-table td { padding: 10px 11px; }
+.data-table th { background: var(--surface-2); color: var(--muted); font-size: 10px; letter-spacing: .045em; }
+.data-table tbody tr:hover { background: var(--surface-1); }
+.progress-track { height: 7px; background: var(--surface-3); border-color: var(--border); }
+.progress-bar { background: var(--ctx); }
+.queue-actions { gap: 7px; }
+.table-wrap, .queue-table-head { border-color: var(--border); }
+.row-action { border-radius: var(--radius-sm); }
+.status-badge, .badge-status { height: 24px; font-size: 10px; font-weight: 650; }
+.status-badge.is-connected, .badge-status.enviado { color: var(--success); background: var(--success-soft); border-color: rgba(37,211,102,.25); }
+.empty-state { border-color: var(--border); border-radius: var(--radius-lg); background: var(--surface-1); }
+.empty-icon { background: var(--ctx-soft); border-color: var(--ctx-border); color: var(--ctx); }
+.empty-state h3 { font-size: 16px; }
+.empty-state p { color: var(--muted); font-size: 12px; }
+.messages-wrap { padding: 0; }
+.messages-composer #messageTemplate { min-height: 160px; }
+.chip { border-color: var(--border); background: var(--surface-2); color: var(--text); }
+.chip:hover { border-color: var(--ctx-border); color: var(--ctx); }
+.variation-card, .variation-head { border-color: var(--border); }
+.variation-card { border-radius: var(--radius-md); }
+.sales-context-bar { border-color: var(--ctx-border); border-radius: var(--radius-lg); background: var(--ctx-soft); }
+.sales-target { border-color: var(--border); background: var(--surface-2); }
+.sales-target.active { border-color: var(--ctx); background: var(--ctx); }
+.spam-hero { border-color: var(--ctx-border); border-radius: var(--radius-lg); background: var(--ctx-soft); }
+.spam-hero-value { color: var(--ctx); font-size: 30px; font-weight: 750; }
+.spam-reco { border-radius: var(--radius-lg); background: var(--surface-2); }
+.spam-reco-label, .spam-effective, #contactsCount, .import-summary { color: var(--ctx); }
+.spam-step-btn { border-color: var(--border); background: var(--surface-2); color: var(--text); border-radius: var(--radius-sm); }
+.spam-step-btn:hover:not(:disabled) { border-color: var(--ctx-border); color: var(--ctx); background: var(--ctx-soft); }
+.speed-preview { border-color: var(--ctx-border); background: var(--ctx-soft); color: var(--ctx); }
+/* Avatares com silhueta e fundos suaves; fotos reais continuam dominando o círculo. */
+.conv-avatar, .account-avatar, .group-avatar {
+  --avatar-bg: #52646d;
+  --avatar-fg: #e7edef;
+  flex-shrink: 0;
+  border: 1px solid rgba(134,150,160,.20);
+  background: var(--avatar-bg);
+  color: var(--avatar-fg);
+}
+.conv-avatar .avatar-svg { display: block; width: 25px; height: 25px; }
+.account-avatar .avatar-svg { display: block; width: 26px; height: 26px; }
+.group-avatar .avatar-svg { display: block; width: 29px; height: 29px; }
+.account-avatar-fallback, .group-avatar-fallback { display: inline-flex; align-items: center; justify-content: center; line-height: 0; }
+.conv-avatar-tone-0 { --avatar-bg: #17453d; --avatar-fg: #79dfc2; }
+.conv-avatar-tone-1 { --avatar-bg: #29354f; --avatar-fg: #a9bce9; }
+.conv-avatar-tone-2 { --avatar-bg: #442f4c; --avatar-fg: #d8ade3; }
+.conv-avatar-tone-3 { --avatar-bg: #23464a; --avatar-fg: #83cdd2; }
+.conv-avatar-tone-4 { --avatar-bg: #493a32; --avatar-fg: #d0b19b; }
+.conv-avatar-tone-5 { --avatar-bg: #36434b; --avatar-fg: #b2c1ca; }
+.conv-avatar.is-group, .group-avatar { --avatar-bg: #2c4b52; --avatar-fg: #b8d5db; }
+[data-theme="light"] .conv-avatar-tone-0 { --avatar-bg: #dff5ef; --avatar-fg: #007a63; }
+[data-theme="light"] .conv-avatar-tone-1 { --avatar-bg: #e3e9ff; --avatar-fg: #4f61a9; }
+[data-theme="light"] .conv-avatar-tone-2 { --avatar-bg: #f3e5f5; --avatar-fg: #8c4b98; }
+[data-theme="light"] .conv-avatar-tone-3 { --avatar-bg: #e0f2f1; --avatar-fg: #25757e; }
+[data-theme="light"] .conv-avatar-tone-4 { --avatar-bg: #ede4dc; --avatar-fg: #7b5f4c; }
+[data-theme="light"] .conv-avatar-tone-5 { --avatar-bg: #e2e8ed; --avatar-fg: #586b77; }
+[data-theme="light"] .conv-avatar.is-group,
+[data-theme="light"] .group-avatar { --avatar-bg: #e1edef; --avatar-fg: #486b73; }
+.conv-avatar-img, .account-avatar-image, .group-avatar img { background: var(--avatar-bg); object-fit: cover; }
+/* Conversas: hierarquia próxima ao WhatsApp Desktop oficial. */
+#tab-conversations .conv-layout { overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--wa-list); box-shadow: var(--shadow-md); }
+#tab-conversations .conv-list-head { gap: 11px; padding: 15px 14px 12px; background: var(--wa-list); }
+#tab-conversations .conv-list-heading h2 { font-size: 19px; font-weight: 700; letter-spacing: -.025em; }
+#tab-conversations .conv-list-heading p { font-size: 11px; }
+#tab-conversations .conv-live { font-size: 10px; font-weight: 650; }
+#tab-conversations .conv-search .input { height: 38px; border: 1px solid transparent; border-radius: var(--radius-sm); background: var(--wa-header); font-size: 12px; }
+#tab-conversations .conv-search .input:focus { border-color: rgba(0,168,132,.55); box-shadow: var(--focus); }
+#tab-conversations .conv-kind { height: 30px; border-color: var(--wa-divider); font-size: 11px; }
+#tab-conversations .conv-kind.active { border-color: rgba(0,168,132,.28); background: rgba(0,168,132,.15); color: #25d366; }
+#tab-conversations .conv-item { min-height: 76px; gap: 12px; padding: 10px 13px; }
+#tab-conversations .conv-item.active { box-shadow: inset 3px 0 0 var(--wa-green); }
+#tab-conversations .conv-item-name { font-size: 14px; font-weight: 550; line-height: 1.35; }
+#tab-conversations .conv-item-preview { font-size: 12px; line-height: 1.4; }
+#tab-conversations .conv-item-phone, #tab-conversations .conv-item-time { font-size: 10.5px; }
+#tab-conversations .conv-unread { min-width: 19px; height: 19px; font-size: 10px; }
+#tab-conversations .conv-chat-head { min-height: 66px; padding: 10px 15px; }
+#tab-conversations .conv-chat-title strong { font-size: 14px; font-weight: 600; }
+#tab-conversations .conv-chat-phone { font-size: 11px; }
+#tab-conversations .conv-messages { padding: 20px max(var(--wa-stream-gutter), calc((100% - var(--wa-stream-max)) / 2)); }
+#tab-conversations .msg { font-size: 13.5px; line-height: 1.43; box-shadow: 0 1px 1px rgba(0,0,0,.14); }
+#tab-conversations .msg-meta { font-variant-numeric: tabular-nums; }
+#tab-conversations .conv-composer { gap: 7px; padding: 9px 10px; }
+#tab-conversations .conv-input-shell { border-radius: var(--radius-lg); }
+#tab-conversations .conv-input-icon:hover:not(:disabled) { background: rgba(0,168,132,.12); color: var(--wa-green); }
+#tab-conversations .conv-expression-picker { border-color: var(--wa-divider); border-radius: var(--radius-lg); box-shadow: 0 14px 38px rgba(0,0,0,.32); }
+/* Contas: cartões claros, dados alinhados e ações consistentes. */
+#tab-accounts .accounts-grid { gap: 16px; }
+#tab-accounts .account-card { gap: 15px; padding: 18px; border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--surface); box-shadow: var(--shadow-sm); }
+#tab-accounts .account-card::before { height: 2px; background: var(--ctx); opacity: .75; }
+#tab-accounts .account-card:hover { border-color: var(--ctx-border); box-shadow: var(--shadow-md); }
+#tab-accounts .account-top { gap: 12px; }
+#tab-accounts .account-avatar { width: 48px; height: 48px; flex-basis: 48px; }
+#tab-accounts .account-kicker { color: var(--muted-2); font-size: 9px; letter-spacing: .085em; }
+#tab-accounts .account-profile-name { font-size: 13px; font-weight: 600; }
+#tab-accounts .account-details { border-radius: var(--radius-lg); background: var(--surface-3); }
+#tab-accounts .account-detail-row { gap: 11px; padding: 12px 13px; }
+#tab-accounts .account-detail-icon { border-radius: var(--radius-md); background: var(--ctx-soft); color: var(--ctx); }
+#tab-accounts .account-detail-label { font-size: 10px; }
+#tab-accounts .account-name-input, #tab-accounts .account-phone-value { font-size: 14px; }
+#tab-accounts .account-stats > span { border-radius: var(--radius-md); background: var(--surface-3); }
+#tab-accounts .account-actions .btn-open-session { border-radius: var(--radius-sm); }
+
+/* Grupos e configuração de campanhas. */
+.groups-panel { border-radius: var(--radius-xl); }
+.groups-head { gap: 14px; padding: 16px 18px 14px; }
+.groups-head h3 { font-size: 16px; }
+.groups-head p { color: var(--muted); font-size: 12px; }
+.groups-actions { gap: 8px; }
+.groups-list { gap: 13px; margin: 12px; padding-right: 4px; }
+.group-row { gap: 14px; padding: 15px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface-2); box-shadow: var(--shadow-sm); }
+.group-row:hover { border-color: var(--ctx-border); box-shadow: var(--shadow-md); }
+.group-avatar { width: 58px; height: 58px; flex-basis: 58px; }
+.group-row-name { font-size: 14px; font-weight: 600; }
+.group-row-members { color: var(--ctx); font-size: 11px; }
+.group-row-jid { color: var(--muted-2); font-size: 10.5px; }
+.group-badge { font-size: 10px; }
+.group-gear { border-radius: var(--radius-md); }
+.group-modal-section { gap: 9px; }
+.group-photo-item, .msg-photo { border-radius: var(--radius-md); }
+/* Aquecimento: espaçamento confortável sem reintroduzir cortes. */
+.warmup-grid { gap: 16px; margin-bottom: 16px; }
+.warmup-grid > .card { padding: 16px 18px 18px; overflow: visible; }
+.warmup-grid .participant-list { max-height: 390px; gap: 10px; padding-right: 6px; }
+.participant-row { gap: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface-2); }
+.participant-row.is-connected { border-color: rgba(37,211,102,.28); }
+.participant-avatar { width: 38px; height: 38px; flex-basis: 38px; border: 1px solid var(--ctx-border); background: var(--ctx-soft); color: var(--ctx); }
+.participant-avatar-fallback { display: inline-flex; align-items: center; justify-content: center; line-height: 0; }
+.participant-avatar .avatar-svg { display: block; width: 22px; height: 22px; }
+.participant-avatar img { position: absolute; inset: 0; background: var(--surface-3); object-fit: cover; }
+.participant-name { font-size: 13px; font-weight: 650; }
+.participant-wa-name { color: var(--muted-2); font-size: 10px; }
+.participant-phone { min-height: 23px; color: var(--muted); font-size: 12px; }
+.participant-phone:focus { color: var(--text); }
+.content-check-item { gap: 7px; padding: 10px 11px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface-2); }
+.media-actions button { border-color: var(--border); border-radius: var(--radius-sm); background: var(--surface-3); color: var(--text); }
+.media-actions button:hover { border-color: var(--ctx-border); color: var(--ctx); }
+.warmup-grid .field-row { margin-bottom: 13px; }
+.warmup-grid .field-row:last-child { margin-bottom: 2px; padding-bottom: 2px; }
+.warmup-control-card { padding: 14px 16px; }
+.warmup-status-item { border-radius: var(--radius-lg); background: var(--surface-2); }
+.warmup-status-item strong { font-size: 13px; }
+#warmupBadge.is-running { background: var(--success-soft); color: var(--success); }
+#warmupBadge.is-paused { background: var(--warning-soft); color: var(--warning); box-shadow: 0 0 0 3px var(--warning-soft); }
+#warmupStatus[data-state="running"] { color: var(--success); }
+#warmupStatus[data-state="paused"] { color: var(--warning); }
+#warmupStatus[data-state="stopped"] { color: var(--muted); }
+.warmup-status-grid { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+.content-checks { gap: 10px; }
+.media-actions { gap: 6px; }
+.warmup-status-item.is-primary { border-color: var(--ctx-border); }
+.warmup-status-item.is-primary strong { color: var(--ctx); }
+
+/* Console ao vivo: denso, legível e alinhado em qualquer tema. */
+.console { height: 168px; background: var(--surface-3); border-top: 1px solid var(--border); }
+.console-bar { height: 40px; gap: 12px; padding: 0 20px; background: var(--surface); border-bottom: 1px solid var(--border); }
+.console-status { color: var(--muted); font-size: 12px; font-weight: 600; }
+.console-filters { gap: 5px; }
+.log-filter { height: 25px; border-radius: var(--radius-sm); color: var(--muted); }
+.log-filter.active { border-color: var(--ctx-border); background: var(--ctx-soft); color: var(--ctx); }
+.console-body { padding: 10px 16px 10px 20px; font-size: 11.5px; line-height: 1.55; }
+.log-time { color: var(--muted-2); font-variant-numeric: tabular-nums; }
+.log-tag { border-color: rgba(83,189,235,.28); background: rgba(83,189,235,.10); color: var(--info); border-radius: var(--radius-sm); }
+
+/* Modais e estados de foco. */
+.modal-content { border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--surface); box-shadow: 0 24px 64px rgba(0,0,0,.42); }
+.modal-header { padding: 16px 20px; }
+.modal-header h4 { font-size: 16px; }
+.modal-header p { color: var(--muted); }
+.modal-body { padding: 20px; }
+.modal-footer { padding: 14px 20px; }
+.image-modal-content { border-color: #2a3942; border-radius: var(--radius-xl); }
+.media-viewer-header, .media-modal-actions { padding-right: 14px; padding-left: 14px; }
+.image-modal-close { border-radius: var(--radius-sm); }
+.media-modal-download { border-radius: var(--radius-sm); }
+.sync-overlay-card { border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--surface); box-shadow: var(--shadow-md); }
+/* Responsividade: evita compressão e texto encavalado em janelas menores. */
+.console-bar .btn-ghost { border-color: var(--border); background: var(--surface-2); color: var(--text); }
+.console-bar .btn-ghost:hover:not(:disabled) { border-color: var(--border-soft); background: var(--surface-1); color: var(--text); }
+.queue-runbar > div:first-child { flex: 1 1 480px; }
+.queue-runbar .queue-run-controls { flex: 0 0 auto; margin-left: auto; }
+
+@media (max-width: 1160px) {
+  .topbar { grid-template-columns: minmax(170px, 1fr) auto auto; gap: 12px; padding: 0 16px; }
+  .brand-text p { display: none; }
+  .metrics { grid-template-columns: repeat(3, minmax(94px, 108px)); }
+  .metric { padding: 0 10px; }
+  .metric-label { font-size: 8px; }
+  .tabs { padding-right: 16px; padding-left: 16px; }
+  .tab { padding-right: 9px; padding-left: 9px; }
+}
+@media (max-width: 1000px) {
+  .topbar { gap: 10px; }
+  .brand-text h1 { max-width: 190px; overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+  .metrics { grid-template-columns: repeat(3, minmax(86px, 98px)); }
+  .metric-value { font-size: 13px; }
+  .topbar-actions { gap: 6px; }
+  .context-toggle { padding: 0 10px; }
+  .tab { gap: 5px; font-size: 11px; }
+  .tab svg { width: 14px; height: 14px; }
+  .tab .badge { min-width: 18px; height: 18px; }
+  .content { padding-right: 14px; padding-left: 14px; }
+  .panel-head h2 { font-size: 21px; }
+  .groups-actions { width: 100%; }
+  .groups-account-select, .groups-search { flex: 1 1 180px; width: auto; }
+}
+@media (max-width: 900px) {
+  .queue-grid, .settings-grid, .warmup-grid, .spam-top-grid { grid-template-columns: minmax(0, 1fr); }
+  .queue-grid { min-height: 0; }
+  .content-checks, .warmup-status-grid { grid-template-columns: minmax(0, 1fr); }
+  .queue-runbar { align-items: flex-start; }
+  .queue-run-controls { justify-content: flex-start; }
+  .panel-head { flex-wrap: wrap; }
+  #tab-conversations .conv-chat-head { grid-template-columns: auto minmax(0, 1fr); }
+  #tab-conversations .conv-chat-meta { grid-column: 1 / -1; justify-content: flex-start; padding-left: 53px; }
+}
+@media (max-width: 700px) {
+  .topbar { grid-template-columns: minmax(0, 1fr) auto; height: auto; min-height: 72px; padding-top: 8px; padding-bottom: 8px; }
+  .metrics { grid-column: 1 / -1; grid-row: 2; width: 100%; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .topbar-actions { grid-column: 2; grid-row: 1; }
+  .tabs { overflow-x: auto; scrollbar-width: thin; }
+  .tab { flex: 0 0 auto; }
+  .panel-head { align-items: flex-start; flex-direction: column; }
+  .panel-head .btn { align-self: stretch; }
+  .queue-run-controls { width: 100%; }
+  .queue-run-controls .btn { flex: 1 1 auto; }
+  #tab-conversations .conv-layout { grid-template-columns: minmax(0, 1fr); }
+  #tab-conversations .conv-list-card { max-height: 320px; }
+  #tab-conversations .conv-chat-card { min-height: 500px; border-top: 1px solid var(--wa-divider); border-left: 0; }
+  #tab-conversations .conv-messages { padding: 14px 12px; }
+  .field-row, .field-row.three { grid-template-columns: minmax(0, 1fr); }
+  .group-row { align-items: flex-start; }
+  .group-gear { margin-left: auto; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+}
+
+/* Acabamento visual global: contenção, alinhamento e responsividade sem alterar fluxo. */
+.topbar,
+.brand,
+.brand-text,
+.metrics,
+.topbar-actions,
+.tabs,
+.tab,
+.panel-head > *,
+.card-head-split > *,
+.queue-head > *,
+.groups-head > * { min-width: 0; }
+.brand-text h1,
+.brand-text p { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.metrics { grid-template-columns: repeat(3, minmax(96px, 124px)); }
+.metrics:has(#routineActivityCard:not([hidden])) { grid-template-columns: repeat(4, minmax(96px, 124px)); }
+.metric {
+  height: auto;
+  min-height: 44px;
+  padding: 6px 11px;
+  overflow: hidden;
+}
+.metric-label,
+.metric-value { max-width: 100%; line-height: 1.2; }
+.metric-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.metric-value { overflow: hidden; text-overflow: ellipsis; }
+#routineActivityCard .metric-value {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 2px 6px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+#routineActivityCard .metric-subtext {
+  margin-top: 1px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  white-space: normal;
+  line-height: 1.3;
+}
+/* Com o cartão de rotina visível a faixa inteira iguala a altura do AQUEC.,
+   mantendo CONTAS ATIVAS / FILA / STATUS alinhados e proporcionais. */
+.metrics:has(#routineActivityCard:not([hidden])) .metric { min-height: 64px; }
+.panel-head h2,
+.card-head h3 { line-height: 1.3; overflow-wrap: anywhere; }
+.card-head-split,
+.card-head-actions,
+.sales-bottom-bar,
+.field-meta { flex-wrap: wrap; }
+.field-meta > *,
+.card-head-actions { min-width: 0; }
+.status-badge,
+.badge-status {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Números em Lojas: controles contidos, sem compressão ou sobreposição. */
+#numbersLayout.queue-grid {
+  grid-template-columns: minmax(320px, 360px) minmax(0, 1fr);
+  gap: 16px;
+  min-height: 0;
+}
+#numbersLayout > .composer,
+#numbersLayout > .queue-panel { min-width: 0; }
+#numbersLayout .composer .card-head { flex: 0 0 auto; margin-bottom: 2px; }
+#numbersLayout .composer-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  gap: 12px;
+  padding-right: 4px;
+  scrollbar-width: thin;
+}
+#numbersLayout .composer-scroll > * { flex: 0 0 auto; min-width: 0; }
+#numbersLayout #contactsLabel,
+#numbersLayout .field-meta { margin-top: 0; margin-bottom: 0; }
+#numbersLayout #contactsInput { flex: 0 0 150px; min-height: 150px; max-width: 100%; }
+#numbersLayout .field-meta { align-items: flex-start; gap: 8px 12px; }
+#numbersLayout .import-bar { min-width: 0; gap: 10px; }
+#numbersLayout .btn-import-square { height: auto; min-height: 96px; padding: 14px; }
+#numbersLayout .composer-actions { margin-top: auto; padding-top: 4px; }
+#numbersLayout #btnAddToQueue { min-height: 38px; }
+#numbersLayout .queue-head { flex: 0 0 auto; flex-wrap: wrap; gap: 12px 16px; }
+#numbersLayout .queue-head > div:first-child { flex: 1 1 190px; min-width: 170px; }
+#numbersLayout .queue-actions {
+  flex: 1 1 590px;
+  min-width: 0;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+#numbersLayout .queue-search-input {
+  flex: 1 1 190px;
+  width: auto;
+  min-width: 150px;
+  max-width: 280px;
+  height: 32px;
+}
+#numbersLayout .queue-actions .btn {
+  flex: 0 0 auto;
+  height: auto;
+  min-width: 0;
+  min-height: 32px;
+  padding: 6px 10px;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+#numbersLayout .queue-panel > .progress { flex: 0 0 auto; }
+#importSummary {
+  max-width: 100%;
+  flex-wrap: wrap;
+  align-self: stretch;
+  overflow-wrap: anywhere;
+}
+#importSummaryText { min-width: 0; overflow-wrap: anywhere; }
+#importSummary .btn { flex: 0 0 auto; }
+
+/* Cabeçalho e linhas compartilham gutter, larguras e alinhamento vertical. */
+#numbersLayout .queue-table-head { flex: 0 0 auto; padding-right: 8px; }
+#numbersLayout .table-wrap {
+  margin-top: 0;
+  margin-bottom: 0;
+  padding-right: 0;
+  scrollbar-gutter: stable;
+}
+#numbersLayout .queue-table-head .data-table,
+#numbersLayout .table-wrap .data-table { width: 100%; table-layout: fixed; }
+#numbersLayout .data-table th,
+#numbersLayout .data-table td {
+  padding: 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+}
+#numbersLayout .data-table th:nth-child(1),
+#numbersLayout .data-table td:nth-child(1) { width: 42px; }
+#numbersLayout .data-table th:nth-child(2),
+#numbersLayout .data-table td:nth-child(2) { width: 170px; }
+#numbersLayout .data-table th:nth-child(4),
+#numbersLayout .data-table td:nth-child(4) { width: 120px; }
+#numbersLayout .data-table th:nth-child(5),
+#numbersLayout .data-table td:nth-child(5) { width: 108px; }
+#numbersLayout .data-table th:nth-child(6),
+#numbersLayout .data-table td:nth-child(6) { width: 96px; }
+#numbersLayout .data-table th:nth-child(7),
+#numbersLayout .data-table td:nth-child(7) { width: 88px; }
+/* O avatar ocupa uma área reservada; o texto começa somente após essa área. */
+#numbersLayout .data-table td.phone-cell {
+  position: relative;
+  display: table-cell;
+  padding-left: 50px;
+  white-space: nowrap;
+}
+#numbersLayout .queue-avatar {
+  position: absolute;
+  top: 50%;
+  left: 10px;
+  width: 30px;
+  height: 30px;
+  flex-basis: 30px;
+  margin: 0;
+  transform: translateY(-50%);
+}
+#numbersLayout .phone-cell-text {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  overflow: hidden;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#numbersLayout .store-cell { width: auto; max-width: none; }
+#numbersLayout .store-name,
+#numbersLayout .store-city { max-width: 100%; line-height: 1.35; }
+#numbersLayout .account-cell,
+#numbersLayout .time-cell { overflow: hidden; text-overflow: ellipsis; }
+#numbersLayout .row-actions { flex-wrap: nowrap; }
+#numbersLayout .row-action { flex: 0 0 28px; }
+
+/* Demais painéis: textos longos permanecem contidos e ações podem quebrar. */
+.groups-head > div:first-child { flex: 1 1 260px; min-width: 220px; }
+.groups-actions { flex: 1 1 420px; min-width: 0; }
+.groups-actions .btn { height: auto; min-height: 34px; white-space: nowrap; }
+.groups-account-select,
+.groups-search { min-width: 0; }
+.group-row-main,
+.group-row-heading,
+.sales-msg-option-main,
+.sales-context-info,
+.participant-main,
+.participant-phone-line { min-width: 0; }
+.group-row-name,
+.group-row-jid,
+.sales-msg-option-text,
+.sales-item-text { overflow-wrap: anywhere; }
+.sales-targets,
+.sales-msg-selectbar,
+.media-actions { flex-wrap: wrap; }
+.warmup-status-item strong { line-height: 1.35; overflow-wrap: anywhere; }
+.participant-row .status-badge { flex: 0 1 auto; }
+.console-bar,
+.console-status,
+.console-filters,
+.console-bar .btn { min-width: 0; }
+.console-status,
+.console-bar .btn { flex: 0 0 auto; }
+.log-entry { align-items: flex-start; }
+.log-msg { flex: 1 1 auto; overflow-wrap: anywhere; }
+.log-tag { white-space: nowrap; }
+
+@media (max-width: 1200px) {
+  /* Em coluna única, o painel rola; campos e botões nunca são esmagados. */
+  #numbersLayout.queue-grid {
+    flex: 0 0 auto;
+    grid-template-columns: minmax(0, 1fr);
+    grid-auto-rows: auto;
+    align-items: start;
+    min-height: 0;
+  }
+  #numbersLayout > .composer { min-height: 0; overflow: visible; }
+  #numbersLayout .composer-scroll {
+    display: grid;
+    flex: 0 0 auto;
+    grid-template-columns: minmax(0, 1fr) minmax(210px, 260px);
+    grid-template-areas:
+      "contacts-label import"
+      "contacts-input import"
+      "contacts-meta queue-add";
+    align-items: start;
+    overflow: visible;
+    padding-right: 0;
+  }
+  #numbersLayout #contactsLabel { grid-area: contacts-label; }
+  #numbersLayout #contactsInput { grid-area: contacts-input; }
+  #numbersLayout .composer-scroll > .field-meta { grid-area: contacts-meta; }
+  #numbersLayout .import-bar { grid-area: import; align-self: center; }
+  #numbersLayout .composer-actions { grid-area: queue-add; align-self: end; margin-top: 0; padding-top: 0; }
+  #numbersLayout .queue-actions { justify-content: flex-start; }
+  #numbersLayout .queue-panel { min-height: 360px; }
+}
+@media (max-width: 1160px) {
+  .metrics:has(#routineActivityCard:not([hidden])) { grid-template-columns: repeat(4, minmax(82px, 108px)); }
+  .metric { padding-right: 9px; padding-left: 9px; }
+}
+@media (max-width: 1000px) {
+  .metrics { grid-template-columns: repeat(3, minmax(82px, 98px)); }
+  .metrics:has(#routineActivityCard:not([hidden])) { grid-template-columns: repeat(4, minmax(76px, 92px)); }
+  .metric { padding-right: 8px; padding-left: 8px; }
+  #routineActivityCard .metric-value { gap: 2px 4px; font-size: 11px; }
+  .groups-actions { flex-basis: 100%; justify-content: flex-start; }
+  .groups-account-select,
+  .groups-search { flex: 1 1 180px; width: auto; }
+}
+@media (max-width: 760px) {
+  #numbersLayout .data-table th,
+  #numbersLayout .data-table td { padding: 8px 6px; font-size: 11px; }
+  #numbersLayout .data-table th:nth-child(1),
+  #numbersLayout .data-table td:nth-child(1) { width: 34px; }
+  #numbersLayout .data-table th:nth-child(2),
+  #numbersLayout .data-table td:nth-child(2) { width: 154px; }
+  #numbersLayout .data-table th:nth-child(4),
+  #numbersLayout .data-table td:nth-child(4) { width: 98px; }
+  #numbersLayout .data-table th:nth-child(5),
+  #numbersLayout .data-table td:nth-child(5) { width: 96px; }
+  #numbersLayout .data-table th:nth-child(6),
+  #numbersLayout .data-table td:nth-child(6) { width: 80px; }
+  #numbersLayout .data-table th:nth-child(7),
+  #numbersLayout .data-table td:nth-child(7) { width: 76px; }
+  #numbersLayout .data-table td.phone-cell { padding-left: 40px; }
+  #numbersLayout .queue-avatar { left: 6px; width: 26px; height: 26px; flex-basis: 26px; }
+  #numbersLayout .phone-cell-text { max-width: 100%; }
+  #numbersLayout .queue-head > div:first-child { flex-basis: 100%; min-width: 0; }
+  #numbersLayout .queue-actions { flex-basis: 100%; justify-content: flex-start; }
+  #numbersLayout .queue-search-input { flex-basis: 100%; max-width: none; }
+  #numbersLayout .composer-scroll { display: flex; }
+  #numbersLayout .import-bar { display: flex; align-self: stretch; }
+  #numbersLayout .composer-actions { align-self: stretch; }
+  .console { height: 190px; }
+  .console-bar { height: auto; min-height: 40px; flex-wrap: wrap; gap: 7px 10px; padding: 7px 12px; }
+  .console-filters { margin-left: auto; }
+  .console.console-minimized { height: auto; min-height: 40px; }
+  .console-body { padding-right: 12px; padding-left: 12px; }
+  .log-entry { flex-wrap: wrap; gap: 2px 8px; }
+  .log-msg { flex-basis: 100%; padding-left: 2px; }
+}
+@media (max-width: 700px) {
+  .metrics:has(#routineActivityCard:not([hidden])) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .metric { min-height: 46px; }
+  .groups-head > div:first-child { min-width: 0; }
+  .groups-actions .btn { flex: 1 1 auto; }
+  .participant-row { flex-wrap: wrap; }
+  .participant-row .status-badge { margin-left: auto; }
+}
+@media (max-width: 640px) {
+  #numbersLayout .queue-panel { overflow-x: auto; }
+  #numbersLayout .queue-head,
+  #numbersLayout .queue-panel > .progress,
+  #numbersLayout .queue-table-head,
+  #numbersLayout .table-wrap { min-width: 600px; }
+  .queue-run-controls .btn { min-width: 0; white-space: normal; }
+}
+@media (max-width: 560px) {
+  .metrics:has(#routineActivityCard:not([hidden])) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .topbar-actions { gap: 4px; }
+  .context-toggle { padding-right: 9px; padding-left: 9px; }
+  .console-filters { margin-left: 0; }
+  .console-bar .btn { flex: 1 1 auto; }
+}
+
+/* ============ ESTADOS SEMÂNTICOS UNIFICADOS ============ */
+/* Todas as etiquetas de estado consomem os mesmos tokens em ambos os temas —
+   sucesso, aviso/processando/pausado, digitando/info, conectando, salvo,
+   erro e pendente/offline. */
+.status-badge.is-connected,
+.badge-status.enviado { color: var(--success); background: var(--success-soft); border-color: var(--success-border); }
+.status-badge.is-qr,
+.badge-status.processando,
+.badge-status.pausado { color: var(--warning); background: var(--warning-soft); border-color: var(--warning-border); }
+.status-badge.is-typing,
+.badge-status.digitando { color: var(--info); background: var(--info-soft); border-color: var(--info-border); }
+.status-badge.is-connecting { color: var(--accent-purple); background: var(--accent-purple-soft); border-color: var(--accent-purple-border); }
+.status-badge.is-saved { color: var(--accent-cyan); background: var(--accent-cyan-soft); border-color: var(--accent-cyan-border); }
+.status-badge.is-error,
+.badge-status.erro { color: var(--danger); background: var(--danger-soft); border-color: var(--danger-border); }
+.status-badge.is-offline,
+.badge-status.pendente { color: var(--pending); background: var(--pending-soft); border-color: var(--pending-border); }
+[data-theme="light"] .status-badge.is-connected,
+[data-theme="light"] .badge-status.enviado { color: var(--success); }
+[data-theme="light"] .status-badge.is-qr,
+[data-theme="light"] .badge-status.processando,
+[data-theme="light"] .badge-status.pausado { color: var(--warning); }
+[data-theme="light"] .status-badge.is-typing,
+[data-theme="light"] .badge-status.digitando { color: var(--info); }
+[data-theme="light"] .status-badge.is-connecting { color: var(--accent-purple); }
+[data-theme="light"] .status-badge.is-saved { color: var(--accent-cyan); }
+[data-theme="light"] .status-badge.is-error,
+[data-theme="light"] .badge-status.erro { color: var(--danger); }
+[data-theme="light"] .status-badge.is-offline,
+[data-theme="light"] .badge-status.pendente { color: var(--pending); }
+
+/* ============ ARQUITETURA VISUAL v2 — painel profissional ============
+   Reestruturação da hierarquia do painel: palco com identidade de contexto,
+   topbar com linha de marca, métricas em faixa única, navegação por trilho
+   indicador, botões com hierarquia clara, superfícies em camadas, campos
+   afundados, tabelas tipografadas, console tipo terminal e detalhes
+   (seleção, scrollbars, focus rings) — tudo guiado por --ctx em cada tema. */
+
+/* --- Palco: brilho de contexto no topo (verde em Vendas, azul em Lojas) --- */
+body {
+  background:
+    radial-gradient(1100px 340px at 14% -12%, var(--ctx-soft), transparent 62%),
+    var(--bg);
+}
+::selection { background: var(--ctx-soft); color: var(--text); }
+
+/* --- Topbar: superfície elevada com linha de marca do contexto --- */
+.topbar {
+  position: relative;
+  z-index: 3;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  box-shadow: 0 10px 26px -20px rgba(0, 0, 0, 0.55);
+}
+.topbar::after {
+  content: "";
+  position: absolute;
+  left: 0; right: 0; bottom: -1px;
+  height: 2px;
+  background: linear-gradient(90deg, var(--ctx) 0%, var(--ctx) 26%, transparent 58%);
+  opacity: 0.9;
+  pointer-events: none;
+}
+.brand-icon {
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--ctx-border);
+  border-radius: 13px;
+  background: linear-gradient(145deg, var(--ctx-soft), transparent 70%), var(--surface-2);
+  box-shadow: var(--shadow-sm), 0 0 0 3px var(--ctx-soft);
+}
+.brand-text h1 { font-size: 15.5px; font-weight: 750; letter-spacing: -0.02em; }
+.brand-text p { color: var(--muted-2); font-size: 11px; }
+
+/* --- Métricas: faixa única segmentada em vez de chips soltos --- */
+.metrics {
+  gap: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface-2);
+  box-shadow: var(--elev-card);
+  overflow: hidden;
+}
+.metric {
+  border: 0;
+  border-left: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  min-height: 46px;
+  padding: 6px 14px;
+}
+.metric:first-child { border-left: 0; }
+.metric-label { color: var(--muted-2); font-size: 9px; font-weight: 750; letter-spacing: 0.075em; }
+.metric-value { font-size: 14px; font-weight: 750; letter-spacing: -0.01em; }
+.metric-badge .status-dot { width: 9px; height: 9px; box-shadow: 0 0 0 3px var(--pending-soft); }
+#statDispatcher.is-running .status-dot { box-shadow: 0 0 0 3px var(--success-soft); }
+#statDispatcher.is-paused .status-dot { box-shadow: 0 0 0 3px var(--warning-soft); }
+
+/* --- Ações da topbar: alternador de contexto + tema segmentado --- */
+.context-toggle {
+  border-radius: 9px;
+  font-weight: 750;
+  letter-spacing: 0.01em;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+.context-toggle:hover:not(:disabled) { box-shadow: 0 0 0 3px var(--ctx-soft); }
+.theme-toggle {
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+.theme-btn {
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+}
+.theme-btn:hover { color: var(--text); background: var(--surface-1); }
+.theme-btn.active { background: var(--ctx-soft); border-color: transparent; color: var(--ctx); }
+
+/* --- Navegação: trilho com indicador de contexto marcante --- */
+.tabs {
+  gap: 2px;
+  padding: 0 16px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  box-shadow: 0 12px 24px -22px rgba(0, 0, 0, 0.55);
+  position: relative;
+  z-index: 2;
+}
+.tab {
+  position: relative;
+  height: 46px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 650;
+}
+.tab::after {
+  content: "";
+  position: absolute;
+  left: 10px; right: 10px; bottom: 0;
+  height: 3px;
+  border-radius: 3px 3px 0 0;
+  background: var(--ctx);
+  opacity: 0;
+  transform: scaleX(0.35);
+  transition: transform 0.18s ease, opacity 0.18s ease;
+}
+.tab:hover { background: transparent; color: var(--text); }
+.tab:hover svg { color: var(--text); }
+.tab:hover::after { opacity: 0.35; transform: scaleX(0.6); }
+.tab.active { border-color: transparent; background: transparent; color: var(--ctx); }
+.tab.active svg { color: var(--ctx); }
+.tab.active::after { opacity: 1; transform: scaleX(1); box-shadow: 0 0 10px var(--ctx-border); }
+.badge { border: 1px solid var(--border); }
+.tab.active .badge { border-color: var(--ctx-border); background: var(--ctx-soft); color: var(--ctx); }
+
+/* --- Cabeçalhos de painel: tique de contexto como assinatura visual --- */
+.panel-head { margin-bottom: 18px; }
+.panel-head h2 { position: relative; padding-left: 15px; font-size: 22px; font-weight: 750; }
+.panel-head h2::before {
+  content: "";
+  position: absolute;
+  left: 0; top: 4px; bottom: 4px;
+  width: 4px;
+  border-radius: 4px;
+  background: linear-gradient(180deg, var(--ctx), var(--ctx-strong));
+  box-shadow: 0 0 10px var(--ctx-border);
+}
+
+/* --- Superfícies em camadas: cards elevados, campos afundados --- */
+.card { border-radius: 14px; box-shadow: var(--elev-card); }
+.input {
+  border-radius: 9px;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.16);
+}
+.input:focus { border-color: var(--ctx); box-shadow: var(--ctx-focus), inset 0 1px 2px rgba(0, 0, 0, 0.16); }
+[data-theme="light"] .input { box-shadow: inset 0 1px 2px rgba(17, 27, 33, 0.05); }
+
+/* --- Botões: hierarquia primária do contexto, raios e estados nítidos --- */
+.btn {
+  border-radius: 9px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease,
+              box-shadow 0.15s ease, transform 0.1s ease;
+}
+.btn:active:not(:disabled) { transform: translateY(1px); }
+.btn-primary {
+  border-color: var(--ctx);
+  background: var(--ctx);
+  color: var(--ctx-on);
+  box-shadow: 0 8px 18px -10px var(--ctx), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  font-weight: 750;
+}
+.btn-primary:hover:not(:disabled) { border-color: var(--ctx-hover); background: var(--ctx-hover); }
+.btn-ghost, .btn-secondary {
+  border-color: var(--border);
+  background: var(--surface-2);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+.btn-ghost:hover:not(:disabled), .btn-secondary:hover:not(:disabled) {
+  border-color: var(--ctx-border);
+  color: var(--ctx);
+  background: var(--ctx-soft);
+}
+.btn-danger { border-color: var(--danger-border); background: var(--danger-soft); color: var(--danger); }
+.btn-danger:hover:not(:disabled) { border-color: var(--danger); background: var(--danger); color: #fff; }
+.btn-danger-outline { border-color: var(--danger-border); background: transparent; color: var(--danger); }
+.btn-danger-outline:hover:not(:disabled) { border-color: var(--danger); background: var(--danger-soft); color: var(--danger); }
+/* Desabilitado neutro: superfície muda + texto esmaecido em QUALQUER variante
+   (primary/ghost/danger) — nunca texto claro sobre fundo claro. */
+.btn:disabled {
+  opacity: 1;
+  filter: none;
+  border-color: var(--border);
+  background: var(--surface-2);
+  color: var(--muted-2);
+  box-shadow: none;
+  cursor: not-allowed;
+}
+
+/* --- Pills, chips e etiquetas --- */
+.badge, .status-badge, .badge-status, .chip, .conv-kind, .cat-btn, .sales-target { border-radius: 999px; }
+.chip { border-radius: 999px; padding: 0 12px; }
+.conv-kind.active {
+  border-color: var(--ctx-border);
+  background: var(--ctx-soft);
+  color: var(--ctx);
+}
+.sales-target.active { background: var(--ctx); border-color: var(--ctx); color: var(--ctx-on); }
+.log-tag { border-radius: 999px; }
+
+/* --- Tabelas e progresso --- */
+.data-table th {
+  background: var(--surface-3);
+  color: var(--muted-2);
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  border-bottom: 1px solid var(--border);
+}
+.table-wrap, .queue-table-head { border: 1px solid var(--border); border-radius: var(--radius-lg); }
+.table-wrap { border-top: 0; border-radius: 0 0 var(--radius-lg) var(--radius-lg); }
+.queue-table-head { border-bottom: 0; border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
+.progress-track { height: 8px; border-radius: 999px; background: var(--surface-3); }
+.progress-bar { border-radius: 999px; background: linear-gradient(90deg, var(--ctx), var(--ctx-strong)); }
+
+/* --- Lista de conversas: seleção segue o contexto --- */
+#tab-conversations .conv-item { transition: background 0.12s ease; }
+#tab-conversations .conv-item.active { box-shadow: inset 3px 0 0 var(--ctx); }
+#tab-conversations .conv-search .input:focus { border-color: var(--ctx-border); box-shadow: var(--ctx-focus); }
+#tab-conversations .conv-input-icon:hover:not(:disabled) { background: var(--ctx-soft); color: var(--ctx); }
+
+/* --- Cards interativos: acento de contexto no topo --- */
+#tab-accounts .account-card::before { height: 3px; background: linear-gradient(90deg, var(--ctx), transparent 72%); opacity: 1; }
+.group-row:hover, .participant-row:hover { border-color: var(--ctx-border); }
+
+/* --- Estados vazios: moldura tracejada e ícone-chipe --- */
+.empty-state { border: 1px dashed var(--border-soft); background: var(--surface-1); }
+.empty-icon { border-radius: 14px; }
+
+/* --- Console tipo terminal --- */
+.console { background: var(--surface-3); border-top: 1px solid var(--border); }
+.console-bar { border-bottom: 1px solid var(--border); box-shadow: 0 -8px 18px -16px rgba(0, 0, 0, 0.5); }
+.console-body { font-family: var(--mono); font-size: 11px; line-height: 1.6; }
+.log-filter.active { border-color: var(--ctx-border); background: var(--ctx-soft); color: var(--ctx); }
+
+/* --- Modais com assinatura de contexto --- */
+.modal-content { box-shadow: var(--elev-pop), inset 0 2px 0 var(--ctx); }
+
+/* --- Scrollbars finas e discretas --- */
+* { scrollbar-color: var(--border-soft) transparent; scrollbar-width: thin; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: 8px;
+  background: var(--border-soft);
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover { background: var(--muted-2); background-clip: padding-box; }
+
+/* ============ ACABAMENTO v2.1 — camadas, segmentação e ritmo ============ */
+
+/* --- Controles segmentados: filtros, alvos e seletores como unidade --- */
+.conv-kind-row,
+.sales-targets,
+.cat-picker-btns,
+.console-filters {
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-3);
+}
+.conv-kind,
+.sales-target,
+.cat-btn,
+.log-filter {
+  height: 26px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-weight: 650;
+}
+.conv-kind:hover:not(.active),
+.sales-target:hover:not(.active),
+.cat-btn:hover:not(.active),
+.log-filter:hover:not(.active) { background: var(--surface-2); color: var(--text); }
+.conv-kind.active,
+.sales-target.active,
+.cat-btn.active {
+  background: var(--surface);
+  border-color: transparent;
+  color: var(--ctx);
+  font-weight: 750;
+  box-shadow: var(--shadow-sm), inset 0 0 0 1px var(--ctx-border);
+}
+.log-filter.active { background: var(--surface); border-color: transparent; color: var(--ctx); box-shadow: var(--shadow-sm), inset 0 0 0 1px var(--ctx-border); }
+.conv-kind-wide {
+  height: 32px;
+  border: 1px dashed var(--border-soft);
+  border-radius: 999px;
+  background: transparent;
+}
+.conv-kind-wide:hover, .conv-kind-wide.active { border-color: var(--ctx-border); background: var(--ctx-soft); color: var(--ctx); }
+
+/* --- Divisores de seção: cabeçalhos de card separados do conteúdo --- */
+.card-head { padding-bottom: 11px; margin-bottom: 15px; border-bottom: 1px solid var(--border); }
+.queue-head { padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+.groups-head { border-bottom: 1px solid var(--border); }
+.sales-msg-picker-head { padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px solid var(--border); }
+.modal-header { border-bottom: 1px solid var(--border); }
+#tab-conversations .conv-list-head { border-bottom: 1px solid var(--wa-divider, var(--border)); }
+
+/* --- Botões primários com profundidade (gradiente do contexto).
+   Os stops vão um pouco mais escuros que a cor-base para o texto claro
+   manter contraste alto; o fallback sólido cobre engines sem color-mix. --- */
+.btn-primary {
+  background: var(--ctx-hover);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--ctx) 82%, #000), color-mix(in srgb, var(--ctx) 64%, #000));
+  border-color: var(--ctx-border);
+}
+.btn-primary:hover:not(:disabled) {
+  background: var(--ctx-hover);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--ctx) 74%, #000), color-mix(in srgb, var(--ctx) 56%, #000));
+  border-color: var(--ctx-hover);
+}
+.sales-target.active {
+  background: var(--ctx-hover);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--ctx) 82%, #000), color-mix(in srgb, var(--ctx) 64%, #000));
+  border-color: var(--ctx-border);
+  color: var(--ctx-on);
+}
+
+/* --- Dropzone de importação --- */
+.btn-import-square {
+  border: 1.5px dashed var(--border-soft);
+  background: var(--surface-1);
+  border-radius: 14px;
+}
+.btn-import-square:hover:not(:disabled) { border-color: var(--ctx-border); background: var(--ctx-soft); color: var(--ctx); }
+
+/* --- Stat-tiles: warmup/spam como cartões de leitura rápida --- */
+.warmup-status-item {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-2);
+  box-shadow: var(--shadow-sm), inset 3px 0 0 var(--ctx-border);
+}
+.warmup-status-item span {
+  color: var(--muted-2);
+  font-size: 9.5px;
+  font-weight: 750;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.warmup-status-item strong { font-size: 13.5px; font-weight: 700; }
+
+/* --- Estados vazios e painel de conversa vazio: ícone-chipe --- */
+.empty-icon {
+  width: 58px;
+  height: 58px;
+  border-radius: 17px;
+  background: var(--ctx-soft);
+  border: 1px solid var(--ctx-border);
+  color: var(--ctx);
+  box-shadow: 0 0 0 6px var(--ctx-soft);
+}
+.conv-empty svg {
+  width: 46px;
+  height: 46px;
+  padding: 18px;
+  box-sizing: content-box;
+  border-radius: 20px;
+  background: var(--ctx-soft);
+  color: var(--ctx);
+  box-shadow: 0 0 0 8px var(--ctx-soft);
+}
+.conv-empty p { font-size: 13px; }
+
+/* --- Metadados da conversa como pills --- */
+.conv-meta-item {
+  padding: 4px 11px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-2);
+}
+
+/* --- Cartões interativos: hover só em cor/sombra — translate deslocava a
+   caixa dentro do grid rolável (clip na borda + aparente "quebra"). --- */
+#tab-accounts .account-card, .group-row { transition: border-color 0.15s ease, box-shadow 0.15s ease; }
+
+/* --- Aba ativa com leve fundo de contexto atrás do texto --- */
+.tab.active { background: linear-gradient(180deg, transparent 45%, var(--ctx-soft)); }
+
+/* --- Logs: etiqueta de contexto/rotulagem na cor do ambiente --- */
+.log-tag { border-color: var(--ctx-border); background: var(--ctx-soft); color: var(--ctx); }
+
+/* ============ REDESIGN v3 — command bar, sheet tabs, KPI cards ============ */
+
+/* --- Canvas de trabalho com textura de grade sutil --- */
+.content {
+  background:
+    radial-gradient(circle, var(--canvas-dot) 1px, transparent 1.5px) 0 0 / 24px 24px,
+    var(--bg);
+}
+:root { --canvas-dot: rgba(255, 255, 255, 0.028); }
+[data-theme="light"] { --canvas-dot: rgba(17, 27, 33, 0.045); }
+
+/* --- A. Cabeçalho de comando: topbar com gradiente e KPI cards próprios --- */
+.topbar {
+  background: linear-gradient(180deg, var(--surface-1), var(--surface));
+}
+.metrics {
+  gap: 8px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+.metric {
+  position: relative;
+  border: 1px solid var(--border);
+  border-left: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-2);
+  box-shadow: var(--elev-card);
+  padding: 6px 12px 6px 38px;
+  min-height: 48px;
+}
+.metric::before {
+  content: "";
+  position: absolute;
+  left: 11px;
+  top: 50%;
+  width: 17px;
+  height: 17px;
+  transform: translateY(-50%);
+  background: var(--ctx);
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
+  -webkit-mask-size: 16px;
+  mask-size: 16px;
+}
+.metric:nth-child(1)::before {
+  -webkit-mask-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2'/><circle cx='9' cy='7' r='4'/><path d='M23 21v-2a4 4 0 0 0-3-3.87'/><path d='M16 3.13a4 4 0 0 1 0 7.75'/></svg>");
+  mask-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2'/><circle cx='9' cy='7' r='4'/><path d='M23 21v-2a4 4 0 0 0-3-3.87'/><path d='M16 3.13a4 4 0 0 1 0 7.75'/></svg>");
+}
+.metric:nth-child(2)::before {
+  -webkit-mask-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><line x1='8' y1='6' x2='21' y2='6'/><line x1='8' y1='12' x2='21' y2='12'/><line x1='8' y1='18' x2='21' y2='18'/><line x1='3' y1='6' x2='3.01' y2='6'/><line x1='3' y1='12' x2='3.01' y2='12'/><line x1='3' y1='18' x2='3.01' y2='18'/></svg>");
+  mask-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><line x1='8' y1='6' x2='21' y2='6'/><line x1='8' y1='12' x2='21' y2='12'/><line x1='8' y1='18' x2='21' y2='18'/><line x1='3' y1='6' x2='3.01' y2='6'/><line x1='3' y1='12' x2='3.01' y2='12'/><line x1='3' y1='18' x2='3.01' y2='18'/></svg>");
+}
+.metric:nth-child(3)::before {
+  -webkit-mask-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><polygon points='13 2 3 14 12 14 11 22 21 10 12 10 13 2'/></svg>");
+  mask-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><polygon points='13 2 3 14 12 14 11 22 21 10 12 10 13 2'/></svg>");
+}
+.metric:nth-child(4)::before {
+  -webkit-mask-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><polyline points='22 12 18 12 15 21 9 3 6 12 2 12'/></svg>");
+  mask-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><polyline points='22 12 18 12 15 21 9 3 6 12 2 12'/></svg>");
+}
+.metric:first-child { border-left: 1px solid var(--border); }
+.metric-value { font-size: 14.5px; font-weight: 800; }
+
+/* --- Status do dispatcher como pill de estado dentro do KPI --- */
+.metric-badge {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--pending-soft);
+  color: var(--muted);
+  font-weight: 700;
+}
+#statDispatcher.is-running { background: var(--success-soft); color: var(--success); }
+#statDispatcher.is-paused { background: var(--warning-soft); color: var(--warning); }
+
+/* --- Alternador de ambiente: chip de workspace com brilho --- */
+.context-toggle {
+  height: 38px;
+  background: linear-gradient(180deg, var(--ctx-soft), transparent 150%), var(--surface-2);
+  box-shadow: var(--shadow-sm);
+}
+
+/* --- B. Navegação "sheet": aba ativa vira a folha da área de trabalho --- */
+.tabs {
+  gap: 6px;
+  padding: 7px 16px 0;
+  box-shadow: none;
+}
+.tab {
+  height: 40px;
+  padding: 0 15px;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: 10px 10px 0 0;
+  font-weight: 650;
+}
+.tab::after {
+  top: 0;
+  bottom: auto;
+  left: 0;
+  right: 0;
+  height: 3px;
+  border-radius: 10px 10px 0 0;
+  transform: scaleX(0.35);
+}
+.tab:hover { background: var(--surface-2); border-color: var(--border); }
+.tab:hover::after { opacity: 0.35; transform: scaleX(1); }
+.tab.active {
+  position: relative;
+  margin-bottom: -1px;
+  padding-bottom: 1px;
+  border-color: var(--border);
+  background: var(--bg);
+  color: var(--ctx);
+  font-weight: 700;
+  box-shadow: 0 -6px 14px -12px rgba(0, 0, 0, 0.5);
+}
+.tab.active::after { opacity: 1; transform: scaleX(1); box-shadow: none; }
+
+/* --- C. Conversas: estado vazio com composição e brilho --- */
+.conv-empty {
+  background: radial-gradient(420px 280px at center, var(--ctx-soft), transparent 72%);
+}
+.conv-empty svg { box-shadow: 0 0 0 8px var(--ctx-soft), 0 18px 40px -18px var(--ctx); }
+.conv-empty p { font-weight: 600; }
+.conv-empty p + p, .conv-empty small { color: var(--muted); font-weight: 400; }
+.conv-unread { background: var(--ctx-hover); background: color-mix(in srgb, var(--ctx) 78%, #000); color: var(--ctx-on); font-weight: 750; }
+#tab-conversations .conv-list-head { background: var(--wa-list); }
+
+/* --- D. Selects com chevron próprio; checkboxes na cor do contexto --- */
+select.input {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 30px;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238696a0' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'><polyline points='6 9 12 15 18 9'/></svg>");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 13px;
+}
+[data-theme="light"] select.input {
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23708189' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'><polyline points='6 9 12 15 18 9'/></svg>");
+}
+input[type="checkbox"], input[type="radio"] { accent-color: var(--ctx); }
+
+/* --- E. Tipografia: micro-labels e rótulos de campo calibrados --- */
+.field label { letter-spacing: 0.012em; }
+.card-head h3 { font-size: 15.5px; font-weight: 750; }
+.progress-text { font-variant-numeric: tabular-nums; font-weight: 700; }
+
+/* --- F. Consola: status-chip ao vivo e trilhos de severidade --- */
+.console { box-shadow: 0 -14px 30px -24px rgba(0, 0, 0, 0.6); }
+.console-status {
+  gap: 8px;
+  padding: 4px 12px;
+  border: 1px solid var(--success-border);
+  border-radius: 999px;
+  background: var(--success-soft);
+  color: var(--success);
+  font-size: 10.5px;
+  font-weight: 750;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.log-entry { padding: 2px 0 2px 10px; border-left: 2px solid transparent; }
+.log-entry.log-success { border-left-color: var(--success); }
+.log-entry.log-error { border-left-color: var(--danger); }
+.log-entry.log-warn { border-left-color: var(--warning); }
+.log-entry.log-info { border-left-color: var(--border-soft); }
+.log-time { font-family: var(--mono); }
+
+/* --- Ações de linha em tabelas --- */
+.row-action:hover:not(:disabled) { border-color: var(--ctx-border); color: var(--ctx); }
+
+/* --- KPI cards: largura para rótulo completo + ícone some em janelas estreitas --- */
+.metrics { grid-template-columns: repeat(3, minmax(112px, 136px)); }
+.metrics:has(#routineActivityCard:not([hidden])) { grid-template-columns: repeat(4, minmax(112px, 136px)); }
+@media (max-width: 1160px) {
+  .metrics { grid-template-columns: repeat(3, minmax(96px, 118px)); }
+  .metrics:has(#routineActivityCard:not([hidden])) { grid-template-columns: repeat(4, minmax(92px, 116px)); }
+  .metric { padding-left: 34px; }
+  .metric::before { width: 15px; height: 15px; -webkit-mask-size: 14px; mask-size: 14px; }
+}
+@media (max-width: 1000px) {
+  .metrics { grid-template-columns: repeat(3, minmax(84px, 100px)); }
+  .metrics:has(#routineActivityCard:not([hidden])) { grid-template-columns: repeat(4, minmax(80px, 96px)); }
+  .metric { padding-right: 8px; padding-left: 9px; }
+  .metric::before { display: none; }
+}
+
+/* ============ REDESIGN v4 — peso visual real ============ */
+
+/* --- Aba ativa como segmento sólido na cor do contexto --- */
+.tabs { padding: 8px 16px 7px; gap: 6px; }
+.tab {
+  height: 38px;
+  margin: 0;
+  padding: 0 15px;
+  border: 0;
+  border-radius: 10px;
+  color: var(--muted);
+}
+.tab::after { display: none; }
+.tab:hover { background: var(--surface-2); border-color: transparent; color: var(--text); }
+.tab.active {
+  margin-bottom: 0;
+  padding-bottom: 0;
+  border: 0;
+  border-radius: 10px;
+  background: var(--ctx-hover);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--ctx) 82%, #000), color-mix(in srgb, var(--ctx) 64%, #000));
+  color: var(--ctx-on);
+  font-weight: 750;
+  box-shadow: 0 7px 16px -8px var(--ctx), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+.tab.active svg { color: var(--ctx-on); }
+.tab.active .badge {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--ctx-on) 20%, transparent);
+  color: var(--ctx-on);
+}
+
+/* --- KPI cards: ícone em chipe de contexto --- */
+.metric::after {
+  content: "";
+  position: absolute;
+  left: 7px;
+  top: 50%;
+  width: 30px;
+  height: 30px;
+  transform: translateY(-50%);
+  border: 1px solid var(--ctx-border);
+  border-radius: 9px;
+  background: var(--ctx-soft);
+}
+.metric::before { left: 14px; width: 16px; height: 16px; z-index: 1; -webkit-mask-size: 15px; mask-size: 15px; }
+@media (max-width: 1160px) {
+  .metric::after { left: 6px; width: 26px; height: 26px; }
+  .metric::before { left: 12px; }
+}
+@media (max-width: 1000px) {
+  .metric::after { display: none; }
+}
+
+/* --- Identidade de marca: ícone do app com brilho de contexto --- */
+.brand-icon { box-shadow: var(--shadow-sm), 0 0 0 3px var(--ctx-soft), 0 0 18px -2px var(--ctx-border); }
+.brand-text p { font-size: 11.5px; }
+
+/* --- Alternador de ambiente com presença --- */
+.context-toggle::before { box-shadow: 0 0 0 4px var(--ctx-soft), 0 0 10px var(--ctx); }
+
+/* --- Títulos de seção mais presentes --- */
+.panel-head h2 { font-size: 23px; }
+.panel-head h2::before { width: 5px; top: 3px; bottom: 3px; }
+
+/* --- Busca de conversas em formato de pill --- */
+#tab-conversations .conv-search .input { border-radius: 999px; }
+
+/* --- Barra de execução (Iniciar/Pausar/Parar) como grupo de ação --- */
+.queue-run-controls {
+  gap: 6px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+
+/* --- Log: tags coloridas pelo próprio contexto, não pelo contexto exibido --- */
+.log-tag { border-color: var(--border-soft); background: var(--surface-2); color: var(--muted); }
+.log-tag-vendas { border-color: rgba(0, 168, 132, 0.32); background: rgba(0, 168, 132, 0.13); color: #25d366; }
+.log-tag-lojas { border-color: rgba(83, 189, 235, 0.38); background: rgba(83, 189, 235, 0.14); color: var(--info); }
+[data-theme="light"] .log-tag-vendas { color: #008069; }
+[data-theme="light"] .log-tag-lojas { color: #027eb5; }
+
+/* --- Estado vazio: anel tracejado no ícone-chipe --- */
+.empty-icon { outline: 1px dashed var(--ctx-border); outline-offset: 5px; }
+.conv-empty svg { outline: 1px dashed var(--ctx-border); outline-offset: 6px; }
+
+/* --- Barra do console com camada própria --- */
+.console-bar { background: var(--surface-1); }
+
+/* --- Área do chat: textura de pontos estilo wallpaper --- */
+#tab-conversations .conv-messages {
+  background-image: radial-gradient(circle, var(--canvas-dot) 1.1px, transparent 1.6px);
+  background-size: 26px 26px;
+}
+#tab-conversations .conv-empty {
+  background-image:
+    radial-gradient(circle, var(--canvas-dot) 1.1px, transparent 1.6px),
+    radial-gradient(420px 280px at center, var(--ctx-soft), transparent 72%);
+  background-size: 26px 26px, auto;
+}
+[data-theme="light"] #tab-conversations .conv-messages,
+[data-theme="light"] #tab-conversations .conv-empty { --canvas-dot: rgba(120, 105, 80, 0.10); }
+
+/* ============ REPARO DE ESPECIFICIDADE — tema claro ============
+   Regras antigas [data-theme="light"] (styles.css / conversations.css)
+   tinham especificidade maior e derrubavam tokens de contexto:
+   texto azul sobre aba azul, filtro verde em Lojas, botão de tema
+   com ícone branco sobre fundo claro, hovers cinza sem contexto. */
+
+/* Aba ativa sólida: texto, ícone e badge na cor de contraste do contexto */
+[data-theme="light"] .tab.active { color: var(--ctx-on); }
+[data-theme="light"] .tab.active svg { color: var(--ctx-on); }
+[data-theme="light"] .tab.active .badge {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--ctx-on) 20%, transparent);
+  color: var(--ctx-on);
+}
+[data-theme="light"] .tab:hover:not(.active) svg { color: var(--text); }
+
+/* Filtros de conversa: item ativo na cor do contexto (não verde fixo) */
+[data-theme="light"] #tab-conversations .conv-kind.active { color: var(--ctx); }
+[data-theme="light"] #tab-conversations .conv-kind-wide.active { color: var(--warning); }
+
+/* Filtros do console: item ativo na cor do contexto */
+[data-theme="light"] .log-filter.active { border-color: var(--ctx-border); color: var(--ctx); }
+[data-theme="light"] .log-filter:hover:not(.active) { background: var(--surface-2); }
+
+/* Alternador de tema: ícone ativo na cor do contexto (não branco) */
+[data-theme="light"] .theme-btn.active { color: var(--ctx); }
+
+/* Botões ghost/secundários: superfícies por token + hover contextual */
+[data-theme="light"] .btn-ghost,
+[data-theme="light"] .btn-secondary { border-color: var(--border); background: var(--surface-2); color: var(--text); }
+[data-theme="light"] .btn-ghost:hover:not(:disabled),
+[data-theme="light"] .btn-secondary:hover:not(:disabled) { border-color: var(--ctx-border); background: var(--ctx-soft); color: var(--ctx); }
+[data-theme="light"] .btn-icon:hover { background: var(--surface-2); }
+
+/* Chips e etiquetas neutras por token (substituem cinzas fixos) */
+[data-theme="light"] .badge { background: var(--surface-2); color: var(--muted); }
+[data-theme="light"] .chip { color: var(--text); }
+[data-theme="light"] .badge-account { background: var(--surface-2); color: var(--muted); }
+
+/* Acentos fixos azul/cinza que ignoravam o contexto — agora por token */
+[data-theme="light"] .log-tag { border-color: var(--border-soft); background: var(--surface-2); color: var(--muted); }
+[data-theme="light"] #contactsCount,
+[data-theme="light"] .import-summary,
+[data-theme="light"] .spam-reco-label,
+[data-theme="light"] .spam-effective,
+[data-theme="light"] .speed-preview { color: var(--ctx); }
+[data-theme="light"] .account-card:hover { border-color: var(--ctx-border); }
+[data-theme="light"] .row-action:hover:not(:disabled) { background: var(--ctx-soft); }
+[data-theme="light"] .spam-step-btn { border-color: var(--border); background: var(--surface); color: var(--text); }
+[data-theme="light"] .spam-step-btn:hover:not(:disabled) { border-color: var(--ctx-border); background: var(--ctx-soft); color: var(--ctx); }
+[data-theme="light"] #tab-conversations .conv-empty svg { color: var(--ctx); }
+[data-theme="light"] .console-bar { background: var(--surface-1); }
+[data-theme="light"] ::-webkit-scrollbar-thumb { background: var(--border-soft); background-clip: padding-box; }
+[data-theme="light"] ::-webkit-scrollbar-thumb:hover { background: var(--muted-2); background-clip: padding-box; }
+
+/* ============ CAMADA v5 — ESPAÇAMENTOS / RESPIRO ============ */
+
+/* --- Topbar e cartões de KPI: texto a 10px do chip do ícone (antes 1px) --- */
+.topbar { padding: 0 24px; gap: 20px; }
+.metrics { gap: 10px; grid-template-columns: repeat(3, minmax(124px, 148px)); }
+/* Com a rotina visível, AQUEC. (3ª) e STATUS (4ª) ganham colunas mais largas:
+   o subtexto de regressivas e o pill "Aquecendo" não ficam espremidos. */
+.metrics:has(#routineActivityCard:not([hidden])) {
+  grid-template-columns: minmax(120px, 140px) minmax(120px, 140px) minmax(185px, 220px) minmax(125px, 148px);
+}
+.metric { min-height: 52px; padding: 8px 14px 8px 48px; gap: 4px; }
+.metric::after { left: 8px; }
+.metric::before { left: 15px; }
+.metric-badge { padding: 3px 9px; margin-top: 1px; }
+@media (max-width: 1160px) {
+  .metrics { grid-template-columns: repeat(3, minmax(104px, 126px)); }
+  .metrics:has(#routineActivityCard:not([hidden])) {
+    grid-template-columns: minmax(94px, 112px) minmax(94px, 112px) minmax(140px, 175px) minmax(112px, 126px);
+  }
+  .metric { padding-left: 42px; }
+  .metric::after { left: 7px; }
+  .metric::before { left: 12px; }
+}
+@media (max-width: 1000px) {
+  .metric { padding: 8px 10px; }
+}
+
+/* --- Controles de ambiente e tema: separação e respiro interno --- */
+.topbar-actions { gap: 12px; }
+.context-toggle { height: 40px; padding: 0 16px; gap: 9px; }
+.theme-toggle { gap: 4px; padding: 3px; }
+
+/* --- Barra de abas: mais ar entre abas e dentro de cada aba --- */
+.tabs { gap: 8px; padding: 10px 20px 9px; }
+.tab { height: 40px; padding: 0 17px; gap: 9px; }
+
+/* --- Cabeçalhos de painel e cartões: título→descrição→conteúdo respiram --- */
+.panel-head { margin-bottom: 16px; }
+.panel-head p { margin-top: 5px; }
+.card-head { margin-bottom: 14px; }
+.card-head p { margin-top: 5px; }
+.settings-card { padding: 16px 18px; }
+.account-card { padding: 16px 18px; gap: 14px; }
+.warmup-status-item { padding: 11px 14px; gap: 5px; }
+.warmup-status-grid { gap: 10px; }
+.stat-tile { padding: 12px 14px; }
+
+/* --- Campos e rótulos --- */
+.field label, .field-label { margin-bottom: 7px; }
+.field-meta { margin-top: 7px; }
+.settings-card .field-row { margin-bottom: 10px; }
+.field-row { gap: 14px; }
+
+/* --- Tabelas: células com mais ar --- */
+.data-table th, .data-table td { padding: 11px 14px; }
+
+/* --- Barra de execução da fila (Iniciar/Pausar/Parar) --- */
+.queue-run-controls { gap: 8px; padding: 5px; }
+.queue-run-controls .btn { padding: 0 17px; }
+
+/* --- Conversas: cabeçalho da lista, busca, filtros e itens --- */
+.conv-list-head { padding: 14px; gap: 12px; }
+.conv-kind-filters { gap: 10px; }
+.conv-kind-row { gap: 8px; }
+.conv-list { padding: 10px; }
+.conv-item { padding: 11px 13px; gap: 5px 10px; }
+.conv-item-top { gap: 10px; }
+.conv-empty { gap: 14px; }
+
+/* --- Estados vazios genéricos --- */
+.empty-state { gap: 14px; padding: 28px 20px; }
+
+/* --- Modais --- */
+.modal-header { padding: 18px 22px; }
+.modal-header p { margin-top: 3px; }
+.modal-body { padding: 22px; }
+.modal-footer { padding: 16px 22px; gap: 12px; }
+.group-modal-body { gap: 16px; }
+
+/* --- Consola inferior: barra e linhas de log --- */
+.console-bar { height: 44px; padding: 0 24px; gap: 16px; }
+.console-status { padding: 5px 13px; gap: 9px; }
+.console-filters { gap: 6px; }
+.log-filter { height: 27px; padding: 0 11px; }
+.console-body { padding: 12px 18px 12px 24px; gap: 4px; }
+.log-entry { padding: 3px 0 3px 12px; gap: 12px; line-height: 1.6; }
+.log-entry .log-time { margin-right: 2px; }
+
+/* Tags de contexto no console mantêm a própria cor também no tema claro
+   (reafirmado após o reparo genérico de .log-tag acima) */
+[data-theme="light"] .log-tag-vendas { border-color: rgba(0, 128, 105, 0.35); background: rgba(0, 128, 105, 0.10); color: #008069; }
+[data-theme="light"] .log-tag-lojas { border-color: rgba(2, 126, 181, 0.35); background: rgba(2, 126, 181, 0.10); color: #027eb5; }
+
+/* ============ CAMADA v6 — ACABAMENTO: cor no lugar certo ============ */
+
+/* Verde fixo da camada WhatsApp → cor do contexto (azul em Lojas) */
+#tab-conversations .conv-kind.active {
+  border-color: var(--ctx-border);
+  background: var(--ctx-soft);
+  color: var(--ctx);
+}
+#tab-conversations .conv-send-btn,
+#tab-conversations .conv-input-shell .conv-send-btn {
+  background: var(--ctx);
+  color: var(--ctx-on);
+}
+#tab-conversations .conv-send-btn:hover:not(:disabled),
+#tab-conversations .conv-input-shell .conv-send-btn:hover:not(:disabled) {
+  background: var(--ctx-hover);
+  color: var(--ctx-on);
+}
+#tab-conversations .conv-input-icon:hover:not(:disabled) { color: var(--ctx); }
+#tab-conversations .conv-chat.is-dragover .conv-composer { outline-color: var(--ctx); background: var(--ctx-soft); }
+
+/* "Ao vivo" como chip de estado (paridade com o chip do console) */
+#tab-conversations .conv-live {
+  padding: 3px 10px;
+  border: 1px solid var(--success-border);
+  border-radius: 999px;
+  background: var(--success-soft);
+  color: var(--success);
+  font-weight: 750;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+/* "Precisa responder": mesma altura dos segmentos, pill proporcional */
+#tab-conversations .conv-kind-wide { height: 30px; font-size: 11px; }
+
+/* Itens da lista: respiro efetivo (v5 perdia por especificidade) */
+#tab-conversations .conv-item { padding: 11px 13px; }
+
+/* Coluna de conversas no claro: leve tinta para separar do cabeçalho branco */
+[data-theme="light"] #tab-conversations .conv-list {
+  background: color-mix(in srgb, var(--surface-1) 55%, var(--wa-list));
+}
+
+/* Tema claro: elevação um pouco mais presente para cards se lerem do fundo */
+[data-theme="light"] {
+  --elev-card: 0 1px 2px rgba(17, 27, 33, 0.06), 0 14px 30px -22px rgba(17, 27, 33, 0.22);
+}
+
+/* Controles do cabeçalho alinhados em altura (context-toggle 40px) */
+.theme-toggle { height: 40px; }
+.theme-btn { height: 32px; }
+
+/* ============ CAMADA v7 — PADRONIZAÇÃO DE TAMANHOS ============
+   Locais equivalentes, botões e blocos de informação compartilham
+   uma única medida por função. */
+
+/* --- Filtros/segmentos: altura única de 30px em todas as barras
+       (antes: conv 30 / sales-target 26 / cat-btn 26 / log-filter 27) --- */
+.sales-target, .cat-btn { height: 30px; }
+.log-filter { height: 30px; padding: 0 12px; }
+
+/* --- Botões de ação na barra do console: 32px (antes: .btn 38px
+       comprimido numa barra de 44px, margem útil de 3px) --- */
+.console-bar .btn { height: 32px; padding: 0 14px; font-size: 12px; }
+.console-toggle svg { width: 14px; height: 14px; }
+
+/* --- Pílulas de estado: fonte única 10px/750 (status-badge já é 24px/10px) --- */
+.metric-badge {
+  gap: 5px;
+  max-width: 100%;
+  min-width: 0;
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: 0.02em;
+}
+#statDispatcherText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* --- Micro-rótulos de bloco: spec única do KPI (9px/750/.075em uppercase)
+       (antes: warmup-status-item 11px sem caixa/peso) --- */
+.warmup-status-item span {
+  font-size: 9px;
+  font-weight: 750;
+  letter-spacing: 0.075em;
+  text-transform: uppercase;
+  color: var(--muted-2);
+}
+.account-kicker { letter-spacing: 0.075em; }
+.variation-title { letter-spacing: 0.06em; }
+
+/* --- Rótulos de campo: .field label e .field-label cumprem a mesma
+       função (antes: 12px/600 muted vs 12px/650 text) --- */
+.field label { font-weight: 650; color: var(--text); }
+
+/* --- Linhas/blocos de lista equivalentes: padding único 12px 14px
+       (antes: participant-row 10/12, group-row 14, account-detail-row 12/13) --- */
+.participant-row { padding: 12px 14px; }
+.group-row { padding: 12px 14px; }
+#tab-accounts .account-detail-row { padding: 12px 14px; }
+
+/* --- Cartões de configuração equivalentes: padding único 16px 18px
+       (antes: warmup-control-card 14/16 vs settings-card 16/18) --- */
+.warmup-control-card { padding: 14px 18px; }
+
+/* ============ MOTION & MICRO-INTERACTIONS ============
+   Durações curtas (140–240ms) com easing ease-out/cubic-bezier e só
+   propriedades que não alteram layout nem medidas: transform/opacity/
+   cor/sombra (nunca translateX, width, height ou posição). O bloco
+   global prefers-reduced-motion acima já reduz tudo a instantâneo. */
+:root {
+  --motion-fast: 140ms;
+  --motion-med: 200ms;
+  --ease-out-soft: cubic-bezier(.22, .61, .36, 1);
+}
+
+@keyframes uiPanelIn {
+  from { opacity: 0; transform: translateY(6px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+@keyframes uiPopIn {
+  from { opacity: 0; transform: scale(.96); }
+  to   { opacity: 1; transform: scale(1); }
+}
+@keyframes uiFadeIn { from { opacity: 0; } to { opacity: 1; } }
+@keyframes uiLogIn {
+  from { opacity: 0; transform: translateY(4px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+/* Troca de abas: entrada do painel contida na vertical (o contêiner de
+   rolagem recorta; scrollWidth/posições horizontais não são afetados). */
+.tab-panel.active { animation: uiPanelIn var(--motion-med) var(--ease-out-soft); }
+
+/* Elementos que surgem via [hidden]: pop que CONTRAI as bordas (scale < 1),
+   nunca expande para fora do contêiner/janela. */
+#routineActivityCard:not([hidden]) { animation: uiPopIn .18s var(--ease-out-soft); }
+#tab-conversations .conv-expression-picker {
+  transform-origin: bottom left;
+  animation: uiPopIn .18s var(--ease-out-soft);
+}
+#tab-conversations .conv-expression-panel:not([hidden]) { animation: uiFadeIn var(--motion-fast) ease-out; }
+.conv-attachment-chip,
+#tab-conversations .conv-sticker-item { animation: uiPopIn var(--motion-fast) var(--ease-out-soft); }
+.audio-modal-wrap:not([hidden]),
+.conversation-video-modal-wrap:not([hidden]) { animation: uiPopIn .18s var(--ease-out-soft); }
+
+/* Overlay de sincronização: fade simples (fullscreen — sem transform).
+   :not(.is-hidden) faz a animação reiniciar quando o overlay volta a
+   bloquear (ex.: sync de conta iniciada após o boot). */
+.sync-overlay:not([hidden]):not(.is-hidden) { animation: uiFadeIn var(--motion-fast) ease-out; }
+
+/* Controles clicáveis: mesma rampa de transição para fundo/borda/cor/
+   sombra/transform — feedback sem deslocar o layout. */
+.btn, .chip, .log-filter, .cat-btn, .sales-target, .conv-kind,
+.theme-btn, .context-toggle, .conv-input-icon, .conv-expression-tab, .tab {
+  transition: background var(--motion-fast) ease, border-color var(--motion-fast) ease,
+              color var(--motion-fast) ease, box-shadow .18s ease,
+              transform .12s ease, opacity var(--motion-fast) ease;
+}
+/* Hover NUNCA atinge a aba ativa: um hover sobre ela derrubaria o fundo sólido
+   (mesma especificidade de .tab.active, mais tarde na cascata) e deixaria o
+   texto claro sobre fundo quase transparente — o "branco com branco". */
+.tab:hover:not(.active) { background: rgba(255,255,255,.045); }
+[data-theme="light"] .tab:hover:not(.active) { background: rgba(15,23,42,.05); }
+
+.btn:active:not(:disabled) { transform: translateY(1px) scale(.98); }
+.chip:active:not(:disabled), .cat-btn:active:not(:disabled),
+.sales-target:active:not(:disabled), .conv-kind:active:not(:disabled),
+.log-filter:active:not(:disabled), .conv-expression-tab:active:not(:disabled) { transform: scale(.96); }
+
+/* Anel de foco visível consistente (mesmo token dos inputs). */
+.btn:focus-visible, .tab:focus-visible, .chip:focus-visible,
+.log-filter:focus-visible, .cat-btn:focus-visible, .sales-target:focus-visible,
+.conv-kind:focus-visible, .theme-btn:focus-visible, .context-toggle:focus-visible,
+.conv-input-icon:focus-visible, .conv-expression-tab:focus-visible {
+  outline: none;
+  box-shadow: var(--focus);
+}
+
+/* Elevação sutil no botão primário no hover. */
+.btn-primary:hover:not(:disabled) { box-shadow: 0 6px 18px -6px rgba(0,168,132,.5); }
+
+/* Campos e selects: foco com borda/anel suaves. */
+.input, select.input, textarea.input {
+  transition: border-color var(--motion-fast) ease, box-shadow .18s ease,
+              background var(--motion-fast) ease;
+}
+
+/* Pílulas/badges de estado: troca de status desliza cor/fundo/borda. */
+.badge, .badge-status, .status-badge, .metric-badge, .badge-account {
+  transition: background .18s ease, color .18s ease, border-color .18s ease;
+}
+
+/* Linhas de lista sem transição própria: realce de fundo uniforme. */
+.participant-row, .account-detail-row, .data-table tbody tr {
+  transition: background var(--motion-fast) ease;
+}
+
+/* Console: altura/seta no mesmo easing; cada linha nova entra com
+   fade+deslize curto (só transform/opacity — barato em rajadas de log). */
+.console { transition: height .2s var(--ease-out-soft); }
+.console-toggle svg { transition: transform .2s var(--ease-out-soft); }
+.log-entry { animation: uiLogIn .16s var(--ease-out-soft); }
+
+/* ============ REPARO DE CONTRASTE ============ */
+
+/* Aba: a troca de cor/fundo entre ativa/inativa acontece INSTANTÂNEA — uma
+   transição de color interpolaria o texto por uma faixa lavada sobre o fundo
+   sólido que já trocou (branco-com-branco por ~140ms a cada clique). Mantidas
+   apenas transform/sombra/borda, que não afetam a leitura. */
+.tab { transition: transform var(--motion-fast) ease, border-color var(--motion-fast) ease, box-shadow .18s ease; }
+
+/* Desabilitado: palavra final em qualquer tema — a especificidade
+   button.btn:disabled (0,2,1) supera os overrides de [data-theme] (.btn-ghost
+   claro usaria color: var(--text), com cara de botão habilitado). */
+button.btn:disabled {
+  border-color: var(--border);
+  background: var(--surface-2);
+  color: var(--muted-2);
+  box-shadow: none;
+}
+
+
+
+/* ============ AUDITORIA AQUECIMENTO — topbar sem truncamento ============ */
+/* Com o cartão de rotina visível os métricos ficam mais altos que os 76px
+   fixos da topbar; a altura passa a ser automática para nada clipar. */
+.topbar:has(#routineActivityCard:not([hidden])) { height: auto; min-height: 76px; }
+/* A faixa de métricas abraça a altura do conteúdo e centraliza na topbar,
+   deixando folga clara acima e abaixo da linha divisória inferior. */
+.topbar .metrics { align-self: center; }
+
+/* Os chips de ícone dos KPI (30px + 48px de padding) comiam quase toda a
+   coluna e truncavam "CONTAS ATIVAS" e o pill "Aquecendo" em janelas médias.
+   Sem os ícones cada cartão ganha ~26px úteis e nada é cortado. */
+.metric::after, .metric::before { display: none; }
+.metric { padding: 8px 14px; }
+@media (max-width: 1000px) {
+  .metric { padding: 8px 10px; }
+}

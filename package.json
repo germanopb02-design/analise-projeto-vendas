@@ -1,0 +1,36 @@
+{
+  "name": "whatsapp-vendas",
+  "version": "1.0.0",
+  "description": "Desktop app para gerenciamento de mÃºltiplas instÃ¢ncias de WhatsApp Web com fila sequencial e anti-bloqueio",
+  "main": "src/main/main.js",
+  "scripts": {
+    "start": "node start.js",
+    "test": "node --test tests",
+    "build:exe": "powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1",
+    "postinstall": "npx playwright install chromium"
+  },
+  "keywords": [
+    "whatsapp",
+    "electron",
+    "playwright",
+    "automation",
+    "multi-instance"
+  ],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "@whiskeysockets/baileys": "^6.7.24",
+    "baileys": "7.3.0",
+    "playwright": "^1.49.1",
+    "qrcode": "^1.5.4",
+    "xlsx": "^0.18.5"
+  },
+  "devDependencies": {
+    "electron": "^33.2.1"
+  },
+  "build": {
+    "win": {
+      "icon": "assets/app-icon.ico"
+    }
+  }
+}

@@ -1,0 +1,1911 @@
+/* Área de conversas inspirada no WhatsApp Web. Carregada por último para
+   substituir apenas os componentes desta aba, sem afetar os demais painéis. */
+#tab-conversations {
+  --wa-green: #00a884;
+  --wa-unread: #25d366;
+  --wa-list: #111b21;
+  --wa-list-hover: #202c33;
+  --wa-list-active: #2a3942;
+  --wa-header: #202c33;
+  --wa-chat-bg: #0b141a;
+  --wa-incoming: #202c33;
+  --wa-outgoing: #005c4b;
+  --wa-secondary: #8696a0;
+  --wa-divider: #222d34;
+  --wa-stream-max: 1080px;
+  --wa-stream-gutter: clamp(10px, 2.4vw, 28px);
+}
+
+#tab-conversations .conv-layout {
+  grid-template-columns: minmax(330px, 390px) minmax(0, 1fr);
+  gap: 0;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--wa-list);
+  box-shadow: 0 5px 20px rgba(15, 23, 42, 0.06);
+}
+
+#tab-conversations .conv-list-card,
+#tab-conversations .conv-chat-card {
+  border: 0;
+  border-radius: 0;
+  background: var(--wa-list);
+}
+
+#tab-conversations .conv-chat-card {
+  border-left: 1px solid var(--wa-divider);
+  background: var(--wa-chat-bg);
+}
+
+#tab-conversations .conv-list-head {
+  flex: 0 0 auto;
+  gap: 10px;
+  padding: 13px 12px 11px;
+  border-bottom: 1px solid var(--wa-divider);
+  background: var(--wa-list);
+}
+
+#tab-conversations .conv-list-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+
+#tab-conversations .conv-list-heading h2 {
+  color: var(--text);
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+#tab-conversations .conv-list-heading p {
+  margin-top: 2px;
+  overflow: hidden;
+  color: var(--wa-secondary);
+  font-size: 10.5px;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#tab-conversations .conv-live {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 5px;
+  color: var(--wa-green);
+  font-size: 10px;
+  font-weight: 650;
+}
+
+#tab-conversations .conv-live > span {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--wa-green);
+  box-shadow: 0 0 0 3px rgba(0, 168, 132, 0.12);
+}
+
+#tab-conversations .conv-search {
+  position: relative;
+  display: block;
+  min-width: 0;
+}
+
+#tab-conversations .conv-search > svg {
+  position: absolute;
+  z-index: 1;
+  top: 50%;
+  left: 12px;
+  width: 16px;
+  height: 16px;
+  color: var(--wa-secondary);
+  pointer-events: none;
+  transform: translateY(-50%);
+}
+
+#tab-conversations .conv-search .input {
+  height: 38px;
+  padding: 8px 12px 8px 37px;
+  border-color: transparent;
+  border-radius: 8px;
+  background: var(--wa-header);
+  color: var(--text);
+  font-size: 12px;
+}
+
+#tab-conversations .conv-search .input:focus {
+  border-color: rgba(0, 168, 132, 0.65);
+  box-shadow: 0 0 0 2px rgba(0, 168, 132, 0.12);
+}
+
+#tab-conversations .conv-kind-filters { gap: 7px; }
+#tab-conversations .conv-kind-row { gap: 6px; }
+
+#tab-conversations .conv-kind {
+  height: 29px;
+  padding: 0 8px;
+  border-color: var(--wa-divider);
+  border-radius: 15px;
+  background: transparent;
+  color: var(--wa-secondary);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+#tab-conversations .conv-kind:hover {
+  border-color: rgba(0, 168, 132, 0.45);
+  background: rgba(0, 168, 132, 0.07);
+  color: var(--text);
+}
+
+#tab-conversations .conv-kind.active {
+  border-color: rgba(0, 168, 132, 0.28);
+  background: rgba(0, 168, 132, 0.17);
+  color: #25d366;
+}
+
+#tab-conversations .conv-kind-wide.active {
+  border-color: rgba(245, 158, 11, 0.35);
+  background: rgba(245, 158, 11, 0.12);
+  color: #fbbf24;
+}
+
+#tab-conversations .conv-list {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  border-radius: 0;
+  background: var(--wa-list);
+  scrollbar-width: thin;
+}
+
+#tab-conversations .conv-item {
+  position: relative;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 79px;
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  min-height: 78px;
+  align-items: center;
+  gap: 11px;
+  margin: 0;
+  padding: 10px 12px;
+  overflow: hidden;
+  border: 0;
+  border-bottom: 1px solid var(--wa-divider);
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+#tab-conversations .conv-item:hover { background: var(--wa-list-hover); }
+#tab-conversations .conv-item.active {
+  border-color: var(--wa-divider);
+  background: var(--wa-list-active);
+}
+
+#tab-conversations .conv-item:focus-visible {
+  z-index: 1;
+  outline: 2px solid var(--wa-green);
+  outline-offset: -2px;
+}
+
+#tab-conversations .conv-avatar {
+  position: relative;
+  display: inline-flex;
+  width: 46px;
+  height: 46px;
+  flex: 0 0 46px;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 50%;
+  background: #6b7c85;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  user-select: none;
+}
+
+#tab-conversations .conv-avatar > svg { width: 24px; height: 24px; }
+
+#tab-conversations .conv-avatar-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--wa-list);
+  object-fit: cover;
+}
+
+#tab-conversations .conv-avatar-initials { line-height: 1; }
+
+#tab-conversations .conv-load-older {
+  align-self: center;
+  min-height: 32px;
+  margin: 8px 0 4px;
+  padding: 6px 14px;
+  border: 1px solid var(--wa-divider);
+  border-radius: 16px;
+  background: var(--wa-incoming);
+  color: var(--wa-secondary);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+#tab-conversations .conv-load-older:hover:not(:disabled) { color: var(--text); border-color: var(--wa-green); }
+#tab-conversations .conv-load-older:disabled { cursor: wait; opacity: 0.65; }
+#tab-conversations .conv-avatar-tone-0 { background: #00796b; }
+#tab-conversations .conv-avatar-tone-1 { background: #536dfe; }
+#tab-conversations .conv-avatar-tone-2 { background: #8e24aa; }
+#tab-conversations .conv-avatar-tone-3 { background: #00838f; }
+#tab-conversations .conv-avatar-tone-4 { background: #5d4037; }
+#tab-conversations .conv-avatar-tone-5 { background: #455a64; }
+#tab-conversations .conv-avatar.is-group { background: #52646d; color: #e3e9ec; }
+
+#tab-conversations .conv-item-content {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 3px;
+  overflow: hidden;
+}
+
+#tab-conversations .conv-item-top,
+#tab-conversations .conv-item-contact,
+#tab-conversations .conv-item-bottom {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 7px;
+  margin: 0;
+}
+
+#tab-conversations .conv-item-name {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 550;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#tab-conversations .conv-item-time {
+  flex: 0 0 auto;
+  color: var(--wa-secondary);
+  font-size: 10.5px;
+  line-height: 1.3;
+}
+
+#tab-conversations .conv-item-time.has-unread { color: var(--wa-unread); }
+#tab-conversations .conv-item-contact { line-height: 1.25; }
+
+#tab-conversations .conv-item-phone {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  color: var(--wa-secondary);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#tab-conversations .conv-item-account {
+  max-width: 82px;
+  flex: 0 1 auto;
+  overflow: hidden;
+  color: var(--wa-secondary);
+  font-size: 9.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#tab-conversations .conv-item-account::before { content: "• "; }
+
+#tab-conversations .conv-item-preview {
+  display: block;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  color: var(--wa-secondary);
+  font-size: 12px;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#tab-conversations .conv-preview-check {
+  margin-right: 4px;
+  color: #53bdeb;
+  font-size: 11px;
+  letter-spacing: -2px;
+}
+
+#tab-conversations .conv-item-indicators {
+  display: inline-flex;
+  min-width: 0;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
+}
+
+#tab-conversations .conv-needs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #fbbf24;
+  font-size: 9px;
+  font-weight: 650;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+#tab-conversations .conv-needs::before { width: 5px; height: 5px; background: #f59e0b; }
+
+#tab-conversations .conv-lock {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: #f87171;
+  font-size: 9px;
+  font-weight: 650;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+[data-theme="light"] #tab-conversations .conv-lock { color: #dc2626; }
+
+#tab-conversations .conv-unread {
+  min-width: 19px;
+  height: 19px;
+  padding: 0 5px;
+  background: var(--wa-unread);
+  color: #0b141a;
+  font-size: 10px;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+}
+
+#tab-conversations .conv-list-empty {
+  display: flex;
+  min-height: 230px;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 7px;
+  padding: 24px;
+  color: var(--wa-secondary);
+  text-align: center;
+}
+
+#tab-conversations .conv-list-empty > span { font-size: 30px; opacity: 0.6; }
+#tab-conversations .conv-list-empty strong { color: var(--text); font-size: 13px; }
+#tab-conversations .conv-list-empty p { font-size: 11px; line-height: 1.45; }
+
+/* Cabeçalho e histórico */
+#tab-conversations .conv-chat-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 11px;
+  min-height: 66px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--wa-divider);
+  background: var(--wa-header);
+}
+
+#tab-conversations .conv-chat-avatar {
+  width: 42px;
+  height: 42px;
+  flex-basis: 42px;
+  font-size: 12px;
+}
+
+#tab-conversations .conv-chat-title { justify-content: center; }
+#tab-conversations .conv-chat-title strong { font-size: 14px; font-weight: 550; }
+#tab-conversations .conv-chat-phone { color: var(--wa-secondary); font-size: 11px; }
+/* Selo da conta + "Mudar nome" + lixeira: mesmo bloco visual — altura 28px,
+   borda 1px/raio 8px, fonte 11px/600, alinhamento central e gaps uniformes. */
+#tab-conversations .conv-chat-meta {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+#tab-conversations .badge-account {
+  height: 28px;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 10px;
+  border: 1px solid var(--wa-divider);
+  border-radius: 8px;
+  background: rgba(134, 150, 160, 0.12);
+  color: var(--wa-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  max-width: 180px;
+  min-width: 0;
+  flex-shrink: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: default;
+}
+
+#tab-conversations .conv-chat-meta .btn-xs {
+  height: 28px;
+  border-radius: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+#tab-conversations .conv-chat-meta .btn-ghost {
+  border-color: var(--wa-divider);
+  background: rgba(134, 150, 160, 0.1);
+  color: var(--text);
+}
+
+#tab-conversations .conv-chat-meta .btn:focus-visible {
+  outline: 2px solid var(--wa-accent, #00a884);
+  outline-offset: 1px;
+}
+
+#tab-conversations .conv-chat-name-input {
+  font-size: 14px;
+  font-weight: 550;
+  color: var(--text);
+  background: var(--wa-header);
+  border: 1px solid var(--wa-accent, #00a884);
+  border-radius: 6px;
+  padding: 2px 8px;
+  outline: none;
+  min-width: 180px;
+}
+
+#tab-conversations .conv-rename-btn {
+  white-space: nowrap;
+}
+
+#tab-conversations .conv-delete-btn {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+#tab-conversations .conv-delete-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+#tab-conversations .conv-delete-btn:hover:not(:disabled),
+#tab-conversations .conv-delete-btn:active:not(:disabled) {
+  background: rgba(239, 68, 68, 0.16);
+  border-color: rgba(239, 68, 68, 0.45);
+  color: #fca5a5;
+}
+
+.delete-warning {
+  margin: 0 0 14px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.delete-warning strong {
+  color: var(--text);
+}
+
+.delete-confirm-label {
+  display: block;
+  margin: 0 0 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.delete-confirm-label strong {
+  color: var(--text);
+  font-weight: 700;
+}
+
+#tab-conversations .conv-meta-panel {
+  border-color: var(--wa-divider);
+  background: var(--wa-header);
+}
+
+#tab-conversations .conv-messages {
+  min-width: 0;
+  margin: 0;
+  padding: 18px 7%;
+  gap: 5px;
+  overflow-x: hidden;
+  border-radius: 0;
+  background-color: var(--wa-chat-bg);
+  background-image:
+    radial-gradient(circle at 12px 12px, rgba(134, 150, 160, 0.035) 2px, transparent 2.5px),
+    radial-gradient(circle at 42px 35px, rgba(134, 150, 160, 0.025) 1.5px, transparent 2px);
+  background-size: 64px 58px;
+}
+
+/* Sequência do mesmo remetente em grupo: bolhas colam como no WhatsApp
+   (o cabeçalho nome+número só aparece na primeira da sequência). */
+#tab-conversations .conv-messages .msg.grp-seq { margin-top: -3px; }
+
+#tab-conversations .conv-date-sep {
+  display: flex;
+  justify-content: center;
+  margin: 10px 0 4px;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 36px;
+}
+
+#tab-conversations .conv-date-sep > span {
+  padding: 5px 12px;
+  border-radius: 8px;
+  background: #182229;
+  color: var(--wa-secondary);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.4;
+  text-transform: uppercase;
+  box-shadow: 0 1px 1px rgba(0, 0, 0, 0.18);
+}
+
+#tab-conversations .msg {
+  position: relative;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 80px;
+  max-width: min(76%, 620px);
+  min-width: 72px;
+  padding: 7px 9px 5px;
+  border: 0;
+  border-radius: 8px;
+  box-shadow: 0 1px 1px rgba(0, 0, 0, 0.16);
+  font-size: 13.5px;
+  line-height: 1.42;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+#tab-conversations .msg.in {
+  border-radius: 8px 8px 8px 2px;
+  background: var(--wa-incoming);
+  color: #e9edef;
+}
+
+#tab-conversations .msg.out {
+  border-radius: 8px 8px 2px 8px;
+  background: var(--wa-outgoing);
+  color: #e9edef;
+}
+
+#tab-conversations .msg-text {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  word-break: normal;
+}
+
+/* Cabeçalho do remetente em balões de grupo recebidos: nome colorido por
+   participante (paleta do WhatsApp) + número em cinza ao lado. */
+#tab-conversations .msg .msg-sender {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 6px;
+  row-gap: 0;
+  min-width: 0;
+  margin: -1px 0 2px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+#tab-conversations .msg-sender-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#tab-conversations .msg .msg-sender {
+  appearance: none;
+  background: none;
+  border: 0;
+  font-family: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+#tab-conversations .msg .msg-sender:hover .msg-sender-name { text-decoration: underline; text-underline-offset: 2px; }
+#tab-conversations .msg .msg-sender:focus-visible { outline: 2px solid var(--wa-green); outline-offset: 2px; border-radius: 4px; }
+#tab-conversations .msg-sender-phone {
+  flex: 0 0 auto;
+  color: var(--wa-secondary);
+  font-size: 10.5px;
+  font-weight: 500;
+}
+#tab-conversations .msg-sender.tone-0 { color: #35cd96; }
+#tab-conversations .msg-sender.tone-1 { color: #53bdeb; }
+#tab-conversations .msg-sender.tone-2 { color: #e542a3; }
+#tab-conversations .msg-sender.tone-3 { color: #e0af68; }
+#tab-conversations .msg-sender.tone-4 { color: #f79c86; }
+#tab-conversations .msg-sender.tone-5 { color: #c390e0; }
+#tab-conversations .msg-sender.tone-6 { color: #91ac01; }
+#tab-conversations .msg-sender.tone-7 { color: #e86f79; }
+#tab-conversations .msg-sender.tone-8 { color: #64b3ef; }
+#tab-conversations .msg-sender.tone-9 { color: #aec837; }
+[data-theme="light"] #tab-conversations .msg-sender.tone-0 { color: #008069; }
+[data-theme="light"] #tab-conversations .msg-sender.tone-1 { color: #027eb5; }
+[data-theme="light"] #tab-conversations .msg-sender.tone-2 { color: #b92676; }
+[data-theme="light"] #tab-conversations .msg-sender.tone-3 { color: #b8841c; }
+[data-theme="light"] #tab-conversations .msg-sender.tone-4 { color: #d85c3f; }
+[data-theme="light"] #tab-conversations .msg-sender.tone-5 { color: #9a4db8; }
+[data-theme="light"] #tab-conversations .msg-sender.tone-6 { color: #6f8401; }
+[data-theme="light"] #tab-conversations .msg-sender.tone-7 { color: #c94950; }
+[data-theme="light"] #tab-conversations .msg-sender.tone-8 { color: #3578b8; }
+[data-theme="light"] #tab-conversations .msg-sender.tone-9 { color: #7d9205; }
+[data-theme="light"] 
+#tab-conversations .msg-sender-phone { color: #667781; }
+
+#tab-conversations .conv-msg-link {
+  max-width: 100%;
+  color: #53bdeb;
+  overflow-wrap: anywhere;
+  text-decoration: underline;
+  text-decoration-color: rgba(83, 189, 235, 0.55);
+  text-underline-offset: 2px;
+  word-break: break-all;
+}
+
+#tab-conversations .conv-msg-link:hover { color: #8bd7f7; }
+
+#tab-conversations .conv-msg-phone {
+  appearance: none;
+  display: inline;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: none;
+  font: inherit;
+  color: #53bdeb;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: rgba(83, 189, 235, 0.55);
+  text-underline-offset: 2px;
+  word-break: break-all;
+  transition: color 150ms ease-out, background-color 150ms ease-out;
+}
+
+#tab-conversations .conv-msg-phone:hover {
+  color: #8bd7f7;
+  background: rgba(83, 189, 235, 0.12);
+}
+
+#tab-conversations .conv-msg-phone:active { transform: translateY(0.5px); }
+#tab-conversations .conv-msg-phone:focus-visible { outline: 1.5px solid #53bdeb; outline-offset: 1px; }
+
+#tab-conversations .msg-meta {
+  display: flex;
+  min-height: 14px;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 3px;
+  margin: 1px 0 0 12px;
+  color: rgba(233, 237, 239, 0.6);
+  line-height: 1;
+  white-space: nowrap;
+}
+
+#tab-conversations .msg-time {
+  display: inline;
+  margin: 0;
+  color: inherit;
+  font-size: 9.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+#tab-conversations .msg-status {
+  color: var(--wa-secondary);
+  font-size: 12px;
+  letter-spacing: -3px;
+  transform: translateY(-1px);
+}
+#tab-conversations .msg-status.read { color: #53bdeb; }
+#tab-conversations .msg-status.failed { color: #f87171; letter-spacing: 0; }
+#tab-conversations .msg-status.pending { letter-spacing: 0; }
+#tab-conversations .conv-preview-check { color: var(--wa-secondary); }
+#tab-conversations .conv-preview-check.read { color: #53bdeb; }
+#tab-conversations .conv-preview-check.failed { color: #f87171; }
+
+#tab-conversations .msg.out .msg-time,
+[data-theme="light"] #tab-conversations .msg.out .msg-time {
+  color: inherit;
+}
+
+#tab-conversations .msg.has-media,
+#tab-conversations .msg:has(.conv-msg-media) {
+  padding: 4px;
+}
+
+#tab-conversations .msg:has(.conv-audio-player) {
+  width: min(310px, 100%);
+  padding: 6px 8px 4px;
+}
+
+#tab-conversations .msg.has-media .msg-text,
+#tab-conversations .msg:has(.conv-msg-media) .msg-text,
+#tab-conversations .msg:has(.conv-audio-player) .msg-text {
+  padding: 3px 5px 0;
+}
+
+#tab-conversations .msg.has-media .msg-meta,
+#tab-conversations .msg:has(.conv-msg-media) .msg-meta {
+  margin-top: 1px;
+  padding-right: 5px;
+}
+
+#tab-conversations .msg:has(.conv-audio-player) .msg-meta {
+  min-height: 12px;
+  margin: 0;
+  padding: 0;
+}
+
+#tab-conversations .conv-msg-media { margin: 0; }
+#tab-conversations .conv-msg-empty { color: var(--wa-secondary); }
+
+#tab-conversations .conv-composer {
+  gap: 8px;
+  padding: 10px 12px;
+  border-color: var(--wa-divider);
+  background: var(--wa-header);
+}
+
+#tab-conversations .conv-template-row { min-width: 0; }
+#tab-conversations .conv-template-row .conv-template-select {
+  flex: 1 1 auto;
+  width: auto;
+  box-sizing: border-box;
+}
+/* Par visual com o select de respostas rápidas: mesma altura (30px) e
+   mesma linha — mas em verde do botão de enviar, como ação principal. */
+#tab-conversations .conv-template-row .conv-correct-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  box-sizing: border-box;
+  height: 30px;
+  padding: 0 13px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  border-radius: 15px;
+  border: 1px solid transparent;
+  background: var(--wa-green);
+  color: #fff;
+  cursor: pointer;
+}
+#tab-conversations .conv-template-row .conv-correct-btn svg { width: 13px; height: 13px; flex: 0 0 auto; }
+#tab-conversations .conv-template-row .conv-correct-btn:hover:not(:disabled) {
+  background: #02bd91;
+  color: #fff;
+}
+#tab-conversations .conv-template-row .conv-correct-btn:active:not(:disabled) {
+  background: #02bd91;
+  color: #fff;
+}
+#tab-conversations .conv-template-row .conv-correct-btn.is-loading { cursor: wait; opacity: .8; background: var(--wa-green); color: #fff; }
+#tab-conversations .conv-template-row .conv-correct-btn:disabled { cursor: default; opacity: .65; background: var(--wa-green); color: #fff; }
+#tab-conversations .conv-template-row .btn-ghost {
+  border-color: var(--wa-divider);
+  background: rgba(134, 150, 160, 0.1);
+  color: var(--wa-secondary);
+}
+
+#tab-conversations .conv-template-select,
+#tab-conversations #convReplyInput {
+  border-color: var(--wa-divider);
+  background: var(--wa-list-active);
+  color: var(--text);
+}
+
+#tab-conversations #convReplyInput {
+  min-height: 48px;
+  max-height: 130px;
+  padding: 11px 13px;
+  resize: vertical;
+}
+
+#tab-conversations .conv-composer-bar { min-height: 34px; }
+
+#tab-conversations .conv-send-btn {
+  height: 34px;
+  padding: 0 15px;
+  border-radius: 18px;
+  background: var(--wa-green);
+  color: #fff;
+  font-weight: 650;
+}
+
+#tab-conversations .conv-send-btn:hover:not(:disabled) { background: #02bd91; }
+#tab-conversations .conv-send-btn svg { width: 16px; height: 16px; }
+
+#tab-conversations .conv-empty {
+  background: var(--wa-list);
+  color: var(--wa-secondary);
+}
+
+#tab-conversations .conv-empty::after {
+  content: "Selecione um contato ao lado para começar";
+  font-size: 11px;
+}
+
+#tab-conversations .conv-empty > svg { color: var(--wa-green); }
+
+[data-theme="light"] #tab-conversations {
+  --wa-list: #ffffff;
+  --wa-list-hover: #f5f6f6;
+  --wa-list-active: #e9edef;
+  --wa-header: #f0f2f5;
+  --wa-chat-bg: #efeae2;
+  --wa-incoming: #ffffff;
+  --wa-outgoing: #d9fdd3;
+  --wa-secondary: #667781;
+  --wa-divider: #e9edef;
+}
+
+[data-theme="light"] #tab-conversations .conv-item-name,
+[data-theme="light"] #tab-conversations .msg.in,
+[data-theme="light"] #tab-conversations .msg.out {
+  color: #111b21;
+}
+
+[data-theme="light"] #tab-conversations .conv-date-sep > span {
+  background: #f0f2f5;
+  color: #54656f;
+  box-shadow: 0 1px 1px rgba(11, 20, 26, 0.12);
+}
+
+[data-theme="light"] #tab-conversations .conv-messages {
+  background-image:
+    radial-gradient(circle at 12px 12px, rgba(17, 27, 33, 0.035) 2px, transparent 2.5px),
+    radial-gradient(circle at 42px 35px, rgba(17, 27, 33, 0.025) 1.5px, transparent 2px);
+}
+
+[data-theme="light"] #tab-conversations .msg-meta { color: rgba(17, 27, 33, 0.5); }
+[data-theme="light"] #tab-conversations .conv-msg-link { color: #027eb5; }
+[data-theme="light"] #tab-conversations .conv-msg-link:hover { color: #015f88; }
+[data-theme="light"] #tab-conversations .conv-msg-phone {
+  color: #027eb5;
+  text-decoration-color: rgba(2, 126, 181, 0.5);
+}
+[data-theme="light"] #tab-conversations .conv-msg-phone:hover {
+  color: #015f88;
+  background: rgba(2, 126, 181, 0.1);
+}
+[data-theme="light"] #tab-conversations .conv-msg-phone:focus-visible { outline-color: #027eb5; }
+[data-theme="light"] #tab-conversations .conv-kind.active { color: #008069; }
+[data-theme="light"] #tab-conversations .conv-kind-wide.active { color: #b45309; }
+[data-theme="light"] #tab-conversations .conv-needs { color: #b45309; }
+#tab-conversations .conv-search input::-webkit-search-cancel-button { filter: invert(0.7); }
+[data-theme="light"] #tab-conversations .conv-search input::-webkit-search-cancel-button { filter: none; }
+
+@media (max-width: 1100px) {
+  #tab-conversations .conv-layout { grid-template-columns: minmax(300px, 350px) minmax(0, 1fr); }
+  #tab-conversations .conv-chat-head { grid-template-columns: auto minmax(0, 1fr); }
+  #tab-conversations .conv-chat-meta {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+    padding-left: 53px;
+  }
+  #tab-conversations .msg { max-width: 88%; }
+}
+
+@media (max-width: 980px) {
+  #tab-conversations .conv-layout {
+    grid-template-columns: minmax(300px, 340px) minmax(0, 1fr);
+    height: 100%;
+  }
+  #tab-conversations .conv-template-row { flex-wrap: wrap; }
+  #tab-conversations .conv-template-select { flex-basis: 100%; }
+  #tab-conversations .conv-messages { padding-right: 4%; padding-left: 4%; }
+}
+
+#tab-conversations .conv-document {
+  display: flex;
+  min-width: min(290px, 100%);
+  max-width: 100%;
+  align-items: center;
+  gap: 5px;
+  margin: -2px -4px;
+  color: inherit;
+}
+#tab-conversations .conv-document-open {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+#tab-conversations .conv-document-open:hover:not(:disabled) { background: rgba(134, 150, 160, 0.12); }
+#tab-conversations .conv-document-open > svg { width: 34px; height: 34px; flex: 0 0 34px; color: #53bdeb; }
+#tab-conversations .conv-document-info { display: flex; min-width: 0; flex: 1 1 auto; flex-direction: column; }
+#tab-conversations .conv-document-name { overflow: hidden; font-size: 12px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+#tab-conversations .conv-document-type { margin-top: 2px; color: var(--wa-secondary); font-size: 10px; }
+#tab-conversations .conv-document-download {
+  display: inline-flex;
+  width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--wa-secondary);
+  cursor: pointer;
+}
+#tab-conversations .conv-document-download:hover:not(:disabled) { background: rgba(134, 150, 160, 0.15); color: var(--wa-green); }
+#tab-conversations .conv-document-download svg { width: 18px; height: 18px; }
+#tab-conversations .conv-document button:disabled { cursor: wait; opacity: 0.55; }
+#tab-conversations .conv-document.is-loading { opacity: 0.65; }
+
+#tab-conversations .conv-contact-stack {
+  display: flex;
+  /* Sempre 100% da área útil da bolha (margens simétricas do padding 9px);
+     max-content deixa crescer quando o conteúdo pedir, até o teto da bolha. */
+  width: max-content;
+  min-width: 100%;
+  max-width: 100%;
+  flex-direction: column;
+  gap: 8px;
+  margin: 1px 0;
+}
+
+#tab-conversations .conv-contact-card {
+  overflow: hidden;
+  border: 1px solid var(--wa-divider);
+  border-radius: 12px;
+  background: rgba(134, 150, 160, 0.07);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+#tab-conversations .conv-contact-card:hover {
+  border-color: rgba(0, 168, 132, 0.35);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
+}
+
+#tab-conversations .conv-contact-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+}
+
+#tab-conversations .conv-contact-avatar {
+  width: 48px;
+  height: 48px;
+  flex: 0 0 48px;
+  background: var(--avatar-bg, #6b7c85);
+  background-image: linear-gradient(140deg, rgba(255, 255, 255, 0.16), rgba(0, 0, 0, 0.18));
+  color: var(--avatar-fg, #fff);
+  font-size: 16px;
+  font-weight: 650;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1), 0 1px 2px rgba(0, 0, 0, 0.12);
+}
+
+#tab-conversations .conv-contact-initials {
+  line-height: 1;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+#tab-conversations .conv-contact-info {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+#tab-conversations .conv-contact-info strong {
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.25;
+  /* Nome sempre completo: quebra por palavra se o nome for longo, nunca
+     corta com reticências — o card expande para acomodar o conteúdo. */
+  overflow-wrap: break-word;
+  white-space: normal;
+}
+
+#tab-conversations .conv-contact-phone {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--wa-secondary);
+  font-size: 11.5px;
+  line-height: 1.3;
+  /* Número inteiro em uma linha: sem ellipsis — o card/bolha expandem até o
+     teto da bolha (76%/620px), muito além de qualquer telefone real. */
+  white-space: nowrap;
+}
+
+#tab-conversations .conv-contact-phone > span { white-space: nowrap; }
+
+#tab-conversations .conv-contact-phone > svg {
+  width: 11px;
+  height: 11px;
+  flex: 0 0 11px;
+  opacity: 0.75;
+}
+
+#tab-conversations .conv-contact-actions {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--wa-divider);
+}
+
+#tab-conversations .conv-contact-chat {
+  display: inline-flex;
+  min-height: 40px;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 10px 14px;
+  border: 0;
+  border-top: 1px solid var(--wa-divider);
+  background: transparent;
+  color: var(--wa-green);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+#tab-conversations .conv-contact-chat:first-child { border-top: 0; }
+#tab-conversations .conv-contact-chat > svg { width: 15px; height: 15px; flex: 0 0 15px; }
+#tab-conversations .conv-contact-chat:hover { background: rgba(0, 168, 132, 0.13); }
+#tab-conversations .conv-contact-chat:active { background: rgba(0, 168, 132, 0.22); }
+#tab-conversations .conv-contact-chat:focus-visible { outline: 2px solid var(--wa-green); outline-offset: -2px; }
+#tab-conversations .conv-contact-chat:not(.primary) { color: var(--wa-secondary); font-weight: 550; font-size: 11.5px; }
+
+/* Composer compacto: clipe à esquerda, texto no centro e envio à direita. */
+#tab-conversations .conv-composer { gap: 6px; padding: 8px 10px; }
+#tab-conversations .conv-template-select { height: 30px; }
+#tab-conversations .conv-input-shell {
+  display: flex;
+  min-width: 0;
+  min-height: 42px;
+  align-items: flex-end;
+  gap: 3px;
+  padding: 3px 4px;
+  border: 1px solid var(--wa-divider);
+  border-radius: 12px;
+  background: var(--wa-list-active);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+#tab-conversations .conv-input-shell:focus-within {
+  border-color: var(--wa-green);
+  box-shadow: 0 0 0 2px rgba(0, 168, 132, 0.09);
+}
+#tab-conversations .conv-input-icon {
+  display: inline-flex;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--wa-secondary);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, opacity 0.15s ease;
+}
+#tab-conversations .conv-input-icon svg { width: 19px; height: 19px; }
+#tab-conversations .conv-input-icon:hover:not(:disabled) { background: rgba(134, 150, 160, 0.16); color: var(--wa-green); }
+#tab-conversations .conv-input-icon:disabled { cursor: default; opacity: 0.42; }
+#tab-conversations .conv-input-shell .conv-send-btn {
+  height: 34px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--wa-green);
+  color: #fff;
+}
+#tab-conversations .conv-input-shell .conv-send-btn:hover:not(:disabled) { background: #02bd91; color: #fff; }
+#tab-conversations .conv-input-shell #convReplyInput {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+  min-height: 34px;
+  max-height: 84px;
+  margin: 0;
+  padding: 7px 4px 6px;
+  overflow-y: auto;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text);
+  font: 400 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  resize: none;
+  box-shadow: none;
+}
+#tab-conversations .conv-input-shell #convReplyInput::placeholder { color: var(--wa-secondary); }
+/* Painel de contatos do modal "Enviar contato": busca + lista rolável ficam
+   sempre visíveis no corpo do modal — sem dropdown que cubra o rodapé. */
+/* Tetos reais: flex:1 em pais de altura automática cresce sem limite — o
+   modal-content ganha max-height de viewport e a lista um teto fixo. */
+#modalSendContact .modal-content {
+  display: flex; flex-direction: column; max-height: calc(100vh - 40px);
+}
+#modalSendContact .modal-header, #modalSendContact .modal-footer { flex-shrink: 0; }
+#modalSendContact .modal-body {
+  display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0;
+}
+.send-contact-panel {
+  display: flex; flex: 1; min-height: 0; flex-direction: column;
+  overflow: hidden; border: 1px solid var(--border); border-radius: 10px;
+  background: var(--surface);
+}
+.send-contact-search {
+  padding: 8px; border-bottom: 1px solid var(--border); background: var(--surface);
+}
+.send-contact-search .input {
+  width: 100%; height: 32px; font-size: 12.5px;
+}
+.send-contact-search .input:focus { border-color: var(--ctx); }
+.send-contact-list {
+  flex: 0 1 auto; min-height: 120px; max-height: 320px;
+  overflow-x: hidden; overflow-y: auto;
+  overscroll-behavior: contain; background: var(--surface);
+  scrollbar-width: thin; scrollbar-color: var(--muted-2) transparent;
+  scrollbar-gutter: stable;
+}
+.send-contact-list::-webkit-scrollbar { width: 6px; }
+.send-contact-list::-webkit-scrollbar-track { background: transparent; }
+.send-contact-list::-webkit-scrollbar-thumb {
+  background: var(--muted-2); border-radius: 999px;
+}
+.send-contact-list::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+.send-contact-item {
+  display: flex; width: 100%; align-items: baseline; justify-content: space-between;
+  gap: 10px; padding: 8px 12px; border: 0; background: transparent;
+  color: var(--text); font-family: inherit; font-size: 12.5px; line-height: 1.3;
+  cursor: pointer; text-align: left;
+}
+.send-contact-item:hover, .send-contact-item:focus-visible { background: var(--surface-2); }
+.send-contact-item.selected {
+  background: var(--ctx-soft); box-shadow: inset 3px 0 0 var(--ctx);
+}
+.send-contact-item.selected .send-contact-item-name { color: var(--ctx); }
+.send-contact-item .send-contact-item-name {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600;
+}
+.send-contact-item .send-contact-item-phone { flex-shrink: 0; color: var(--muted); font-size: 11.5px; }
+.send-contact-tag {
+  display: inline-block; margin-right: 6px; padding: 1px 6px;
+  border-radius: 999px; background: var(--ctx-soft); color: var(--ctx);
+  font-size: 9.5px; font-weight: 700; letter-spacing: .02em;
+  text-transform: uppercase; vertical-align: 1px;
+}
+.send-contact-tag-principal { background: var(--ctx); color: #fff; }
+.send-contact-empty { padding: 14px 12px; color: var(--muted); font-size: 12px; text-align: center; }
+
+/* Menu do grampo: popover compacto acima do botão de anexo. */
+#tab-conversations .conv-attach-menu {
+  position: absolute; z-index: 42; bottom: calc(100% - 4px); left: 10px;
+  display: flex; flex-direction: column; gap: 2px;
+  min-width: 190px; padding: 5px;
+  border: 1px solid var(--wa-divider); border-radius: 10px;
+  background: var(--wa-header); box-shadow: 0 10px 30px rgba(0,0,0,.34);
+  color: var(--text);
+}
+#tab-conversations .conv-attach-menu[hidden] { display: none; }
+#tab-conversations .conv-attach-item {
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px 10px; border: 0; border-radius: 8px;
+  background: transparent; color: var(--text);
+  font-family: inherit; font-size: 12.5px; font-weight: 500; line-height: 1;
+  cursor: pointer; text-align: left;
+}
+#tab-conversations .conv-attach-item:hover { background: rgba(134,150,160,.14); }
+#tab-conversations .conv-attach-item svg { width: 16px; height: 16px; color: var(--wa-secondary); flex-shrink: 0; }
+#tab-conversations .conv-attach-item:hover svg { color: var(--wa-green); }
+
+/* Menu de contexto do card (botão direito): popover fixo no cursor com
+   ajuste de borda, animação suave de abertura e item com ícone em chip.
+   Vive no <body> — fora do escopo das --wa-* da aba — por isso traz cores
+   literais próprias por tema: fundo sempre sólido e opaco. */
+.conv-ctx-menu {
+  --ctx-bg: #202c33;
+  --ctx-border: #2a3942;
+  --ctx-text: #e9edef;
+  --ctx-hover: rgba(134,150,160,.14);
+  --ctx-hover-strong: rgba(134,150,160,.20);
+  position: fixed; z-index: 1300; left: 0; top: 0;
+  display: flex; flex-direction: column;
+  min-width: 136px; padding: 4px;
+  border: 1px solid var(--ctx-border); border-radius: 10px;
+  background: var(--ctx-bg); background-color: var(--ctx-bg);
+  box-shadow: 0 3px 10px rgba(11,20,26,.20), 0 10px 30px rgba(11,20,26,.32);
+  color: var(--ctx-text);
+  transform-origin: top left;
+  animation: convCtxIn .12s ease-out;
+}
+[data-theme="light"] .conv-ctx-menu {
+  --ctx-bg: #ffffff;
+  --ctx-border: #d8dfe2;
+  --ctx-text: #111b21;
+  box-shadow: 0 3px 10px rgba(11,20,26,.10), 0 10px 30px rgba(11,20,26,.16);
+}
+@keyframes convCtxIn {
+  from { opacity: 0; transform: scale(.96) translateY(-2px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
+}
+.conv-ctx-item {
+  display: flex; align-items: center; gap: 9px; width: 100%;
+  padding: 7px 12px 7px 9px; border: 0; border-radius: 7px;
+  background: transparent; color: inherit;
+  font-family: inherit; font-size: 12.5px; font-weight: 500; line-height: 1.15;
+  cursor: pointer; text-align: left;
+}
+.conv-ctx-item:hover { background: var(--ctx-hover); }
+.conv-ctx-item:active { background: var(--ctx-hover-strong); }
+.conv-ctx-ico {
+  display: inline-flex; align-items: center; justify-content: center;
+  flex: 0 0 auto; color: #8696a0;
+}
+.conv-ctx-item:hover .conv-ctx-ico { color: #00a884; }
+.conv-ctx-ico svg { width: 15px; height: 15px; display: block; }
+.conv-ctx-label { flex: 1; min-width: 0; white-space: nowrap; }
+
+/* Selo de fixada no card: pin discreto alinhado ao bloco de indicadores. */
+#tab-conversations .conv-pin {
+  display: inline-flex; align-items: center; justify-content: center;
+  flex: 0 0 auto; align-self: center;
+  color: var(--wa-secondary); opacity: .9;
+}
+#tab-conversations .conv-pin svg { width: 13px; height: 13px; display: block; }
+
+/* Seletor de expressões: abre acima do composer sem deslocar o histórico. */
+#tab-conversations .conv-composer { position: relative; flex-shrink: 0; }
+#tab-conversations .conv-expression-picker {
+  position: absolute; z-index: 40; bottom: calc(100% - 2px); left: 10px;
+  display: flex; width: min(420px, calc(100% - 20px)); max-width: calc(100vw - 32px);
+  height: min(420px, 62vh); min-height: 310px; flex-direction: column; overflow: hidden;
+  border: 1px solid var(--wa-divider); border-radius: 12px; background: var(--wa-header);
+  box-shadow: 0 10px 32px rgba(0,0,0,.34); color: var(--text);
+}
+#tab-conversations .conv-expression-picker[hidden] { display: none; }
+#tab-conversations .conv-expression-tabs {
+  display: flex; flex: 0 0 46px; align-items: stretch; gap: 3px; padding: 5px 7px 0;
+  border-bottom: 1px solid var(--wa-divider); background: var(--wa-header);
+}
+#tab-conversations .conv-expression-tab {
+  position: relative; min-width: 98px; padding: 0 13px; border: 0; background: transparent;
+  color: var(--wa-secondary); font-family: inherit; font-size: 12px; font-weight: 600; line-height: 1; cursor: pointer;
+}
+#tab-conversations .conv-expression-tab::after {
+  position: absolute; right: 10px; bottom: -1px; left: 10px; height: 3px;
+  border-radius: 3px 3px 0 0; background: transparent; content: "";
+}
+#tab-conversations .conv-expression-tab.active { color: var(--wa-green); }
+#tab-conversations .conv-expression-tab.active::after { background: var(--wa-green); }
+#tab-conversations .conv-expression-close {
+  width: 32px; height: 32px; margin: 1px 0 0 auto; padding: 0; border: 0; border-radius: 50%;
+  background: transparent; color: var(--wa-secondary); font-size: 23px; cursor: pointer;
+}
+#tab-conversations .conv-expression-close:hover { background: rgba(134,150,160,.14); color: var(--text); }
+#tab-conversations .conv-expression-panel {
+  display: flex; min-height: 0; flex: 1 1 auto; flex-direction: column; padding: 9px;
+}
+#tab-conversations .conv-expression-panel[hidden] { display: none; }
+#tab-conversations .conv-emoji-search { position: relative; display: block; flex: 0 0 34px; margin-bottom: 7px; }
+#tab-conversations .conv-emoji-search svg { position: absolute; top: 9px; left: 10px; width: 15px; height: 15px; color: var(--wa-secondary); }
+#tab-conversations .conv-emoji-search input {
+  box-sizing: border-box; width: 100%; height: 34px; padding: 6px 10px 6px 33px;
+  border: 1px solid transparent; border-radius: 8px; outline: 0; background: var(--wa-list-active);
+  color: var(--text); font-family: inherit; font-size: 12px; line-height: 1.4;
+}
+#tab-conversations .conv-emoji-search input:focus { border-color: var(--wa-green); }
+#tab-conversations .conv-emoji-categories { display: flex; flex: 0 0 34px; gap: 3px; margin-bottom: 5px; overflow-x: auto; scrollbar-width: none; }
+#tab-conversations .conv-emoji-categories::-webkit-scrollbar { display: none; }
+#tab-conversations .conv-emoji-category {
+  display: inline-flex; min-width: 31px; height: 31px; flex: 0 0 31px; align-items: center; justify-content: center;
+  padding: 0; border: 0; border-radius: 7px; background: transparent; font-size: 18px; cursor: pointer;
+}
+#tab-conversations .conv-emoji-category:hover,
+#tab-conversations .conv-emoji-category.active { background: rgba(0,168,132,.15); }
+#tab-conversations .conv-emoji-grid {
+  display: grid; min-height: 0; flex: 1 1 auto; grid-template-columns: repeat(8,minmax(0,1fr));
+  align-content: start; gap: 2px; overflow-x: hidden; overflow-y: auto; scrollbar-width: thin;
+}
+#tab-conversations .conv-emoji-group-label { grid-column: 1/-1; padding: 7px 5px 3px; color: var(--wa-secondary); font-size: 10px; font-weight: 650; }
+#tab-conversations .conv-emoji-item {
+  display: inline-flex; width: 100%; aspect-ratio: 1; align-items: center; justify-content: center;
+  padding: 0; border: 0; border-radius: 7px; background: transparent; font-size: 22px; line-height: 1; cursor: pointer;
+}
+#tab-conversations .conv-emoji-item:hover,
+#tab-conversations .conv-emoji-item:focus-visible { outline: 0; background: rgba(134,150,160,.16); }
+#tab-conversations .conv-expression-empty { grid-column: 1/-1; padding: 34px 12px; color: var(--wa-secondary); font-size: 12px; text-align: center; }
+
+#tab-conversations .conv-sticker-actions { display: flex; flex: 0 0 32px; align-items: center; justify-content: space-between; gap: 8px; }
+#tab-conversations .conv-sticker-actions > span { color: var(--wa-secondary); font-size: 11px; font-weight: 600; }
+#tab-conversations .conv-sticker-actions button { padding: 5px 8px; border: 0; border-radius: 6px; background: rgba(0,168,132,.14); color: var(--wa-green); font-family: inherit; font-size: 11px; font-weight: 600; line-height: 1.3; cursor: pointer; }
+#tab-conversations .conv-sticker-grid {
+  display: grid; min-height: 0; flex: 1 1 auto; grid-template-columns: repeat(4,minmax(0,1fr));
+  align-content: start; gap: 7px; padding-top: 8px; overflow-y: auto;
+}
+#tab-conversations .conv-sticker-item {
+  display: flex; min-width: 0; aspect-ratio: 1; align-items: center; justify-content: center;
+  padding: 5px; border: 0; border-radius: 9px; background: rgba(134,150,160,.08); cursor: pointer;
+}
+#tab-conversations .conv-sticker-item:hover { background: rgba(0,168,132,.14); }
+#tab-conversations .conv-sticker-item:disabled { cursor: wait; opacity: .45; }
+#tab-conversations .conv-sticker-item img { width: 100%; height: 100%; object-fit: contain; background: transparent; }
+#tab-conversations .conv-sticker-empty { margin: auto; padding: 24px; color: var(--wa-secondary); font-size: 11px; line-height: 1.5; text-align: center; }
+#tab-conversations .conv-sticker-empty[hidden] { display: none; }
+#tab-conversations .conv-emoji-btn[aria-expanded="true"] { background: rgba(0,168,132,.15); color: var(--wa-green); }
+
+/* Figurinhas não têm balão, fundo, borda nem corte. */
+#tab-conversations .msg.is-sticker,
+[data-theme="light"] #tab-conversations .msg.is-sticker {
+  min-width: 0; max-width: min(150px,48%); padding: 0; overflow: visible;
+  border: 0; background: transparent; box-shadow: none;
+}
+#tab-conversations .msg.is-sticker .conv-msg-sticker {
+  box-sizing: border-box; width: auto; max-width: 132px; height: auto; max-height: 150px;
+  flex-shrink: 0; border-radius: 0; background: transparent; object-fit: contain;
+}
+#tab-conversations .msg.is-sticker .msg-meta { min-height: 13px; margin: 1px 0 0; padding: 0 2px; color: var(--wa-secondary); text-shadow: 0 1px 2px var(--wa-chat-bg); }
+#tab-conversations .msg.is-sticker .msg-time { color: inherit; }
+#tab-conversations .msg.is-sticker .msg-text { display: none; }
+
+/* Figurinha ainda sem mídia baixada: caixa discreta no lugar da imagem,
+   mantendo o visual "sem balão" das figurinhas. */
+#tab-conversations .msg.is-sticker .conv-sticker-placeholder {
+  width: 108px; height: 108px; border-radius: 14px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+  background: rgba(134,150,160,.14); color: var(--wa-secondary);
+  border: 1px dashed rgba(134,150,160,.45); box-sizing: border-box;
+}
+#tab-conversations .msg.is-sticker .conv-sticker-placeholder svg { width: 30px; height: 30px; }
+#tab-conversations .msg.is-sticker .conv-sticker-placeholder span { font-size: 11px; letter-spacing: .2px; }
+[data-theme="light"] #tab-conversations .msg.is-sticker .conv-sticker-placeholder {
+  background: rgba(11,20,26,.06); color: var(--wa-secondary); border-color: rgba(11,20,26,.22);
+}
+
+@media (max-width: 520px) {
+  #tab-conversations .conv-composer { padding: 7px 8px; }
+  #tab-conversations .conv-input-icon { width: 32px; height: 32px; flex-basis: 32px; }
+}
+
+/* Apresentação unificada das mensagens — fluxo central, sem cortes laterais. */
+#tab-conversations .conv-list-card,
+#tab-conversations .conv-chat-card,
+#tab-conversations .conv-chat { min-width: 0; }
+
+#tab-conversations .conv-messages {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 20px max(var(--wa-stream-gutter), calc((100% - var(--wa-stream-max)) / 2));
+  gap: 2px;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+#tab-conversations .msg {
+  box-sizing: border-box;
+  width: fit-content;
+  max-width: min(78%, 680px);
+  min-width: min(76px, 100%);
+  flex: 0 0 auto;
+  margin-top: 4px;
+  overflow-wrap: break-word;
+}
+
+/* 2px dentro da sequência e 6px entre autores/tipos, como no WhatsApp. */
+#tab-conversations .conv-messages .msg.grp-seq { margin-top: 0; }
+#tab-conversations .conv-date-sep + .msg { margin-top: 2px; }
+#tab-conversations .conv-date-sep {
+  align-self: stretch;
+  margin: 12px 0 6px;
+  clear: both;
+}
+#tab-conversations .conv-date-sep > span {
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 5px 12px;
+  font-size: 12px;
+  line-height: 1.45;
+  letter-spacing: .01em;
+  text-align: center;
+  white-space: normal;
+}
+
+#tab-conversations .msg .msg-sender {
+  width: 100%;
+  max-width: 100%;
+  margin: 0 0 3px;
+  padding: 0 1px;
+  font-size: 12.5px;
+  line-height: 1.35;
+}
+#tab-conversations .msg-sender-name { flex: 1 1 auto; max-width: 100%; }
+
+#tab-conversations .msg .msg-sender {
+  width: 100%;
+  max-width: 100%;
+  margin: 0 0 3px;
+  padding: 0 1px;
+  font-size: 12.5px;
+  line-height: 1.35;
+}
+#tab-conversations .msg-sender-phone {
+  flex: 0 0 auto;
+  max-width: 100%;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+#tab-conversations .msg-text {
+  overflow-wrap: break-word;
+  word-break: normal;
+  hyphens: none;
+}
+#tab-conversations .msg-meta {
+  flex: 0 0 auto;
+  min-height: 14px;
+  gap: 3px;
+  color: rgba(233, 237, 239, .62);
+}
+#tab-conversations .msg-time {
+  font-size: 11px;
+  line-height: 14px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+#tab-conversations .msg-status { font-size: 13px; line-height: 14px; }
+
+/* Em texto puro o horário acompanha a última linha, sem criar uma faixa vazia. */
+#tab-conversations .msg.is-text .msg-text {
+  display: inline;
+  max-width: none;
+  overflow: visible;
+  white-space: pre-wrap;
+}
+#tab-conversations .msg.is-text .msg-meta {
+  position: relative;
+  float: right;
+  margin: 4px 0 0 12px;
+}
+#tab-conversations .msg.is-text::after {
+  display: block;
+  clear: both;
+  content: "";
+}
+
+/* Fotos e vídeos preservam a razão intrínseca definida após o carregamento. */
+#tab-conversations .msg.has-visual-media {
+  width: auto;
+  contain-intrinsic-size: auto 420px;
+  max-width: min(80%, 390px);
+  min-width: 0;
+  padding: 4px;
+}
+#tab-conversations .msg.has-visual-media .msg-sender { padding: 2px 4px 5px; }
+#tab-conversations .conv-msg-media {
+  flex-shrink: 0;
+  border-radius: 6px;
+  object-fit: contain;
+  image-rendering: auto;
+}
+#tab-conversations .conv-msg-img {
+  width: auto;
+  max-width: 100%;
+  max-height: min(360px, 46vh);
+  height: auto;
+}
+#tab-conversations .conv-video-wrap { width: 382px; max-width: 100%; }
+#tab-conversations .conv-msg-video {
+  width: 100%;
+  height: auto;
+  max-height: min(360px, 46vh);
+  background: #000;
+}
+#tab-conversations .msg.has-visual-media .msg-text {
+  display: block;
+  padding: 4px 5px 1px;
+  overflow-wrap: break-word;
+  white-space: pre-wrap;
+}
+#tab-conversations .msg.has-visual-media:not(.has-caption) > .msg-meta {
+  position: absolute;
+  z-index: 3;
+  right: 8px;
+  bottom: 8px;
+  min-height: 18px;
+  margin: 0;
+  padding: 2px 5px;
+  border-radius: 5px;
+  background: rgba(11, 20, 26, .74);
+  color: #fff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, .5);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .14);
+  pointer-events: none;
+}
+#tab-conversations .msg.has-video:not(.has-caption) > .msg-meta { bottom: 44px; }
+#tab-conversations .msg.has-visual-media.has-caption > .msg-meta {
+  position: static;
+  margin: 1px 4px 0 12px;
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+  text-shadow: none;
+}
+
+/* Áudio: largura estável, controles alinhados e horário em fluxo próprio. */
+#tab-conversations .msg.has-audio {
+  width: min(310px, 100%);
+  max-width: 88%;
+  min-width: min(250px, 100%);
+  padding: 6px 8px 4px;
+}
+#tab-conversations .msg.has-audio .msg-sender { margin-bottom: 4px; }
+#tab-conversations .conv-audio-player { min-height: 34px; gap: 9px; }
+#tab-conversations .conv-audio-btn {
+  width: 34px;
+  height: 34px;
+  flex-basis: 34px;
+  background: transparent;
+  color: #aebac1;
+}
+#tab-conversations .conv-audio-btn:hover {
+  background: rgba(134, 150, 160, .13);
+  color: var(--wa-green);
+}
+#tab-conversations .conv-audio-btn svg { width: 18px; height: 18px; }
+#tab-conversations .conv-audio-progress-wrap { gap: 1px; }
+#tab-conversations .conv-audio-time { min-height: 12px; font-size: 10.5px; }
+#tab-conversations .msg.has-audio .msg-meta {
+  position: static;
+  min-height: 12px;
+  margin: 0;
+  padding: 0;
+}
+[data-theme="light"] #tab-conversations .conv-audio-btn { color: #667781; }
+[data-theme="light"] #tab-conversations .conv-audio-btn:hover { color: #008069; }
+
+/* Contatos e documentos usam toda a bolha, sem margens negativas ou ellipsis. */
+#tab-conversations .msg.is-contact,
+#tab-conversations .msg.is-document {
+  width: min(340px, 100%);
+  max-width: 88%;
+  min-width: min(260px, 100%);
+  padding: 4px;
+}
+#tab-conversations .msg.is-contact .msg-sender,
+#tab-conversations .msg.is-document .msg-sender { padding: 3px 5px 5px; }
+#tab-conversations .conv-contact-stack {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  gap: 6px;
+  margin: 0;
+}
+#tab-conversations .conv-contact-card {
+  border: 0;
+  border-radius: 6px;
+  background: rgba(134, 150, 160, .10);
+  box-shadow: none;
+}
+#tab-conversations .conv-contact-card:hover {
+  border-color: transparent;
+  box-shadow: none;
+}
+#tab-conversations .conv-contact-card.is-actionable {
+  cursor: pointer;
+  transition: background-color .15s ease, box-shadow .15s ease, opacity .15s ease;
+}
+#tab-conversations .conv-contact-card.is-actionable:hover {
+  background: rgba(0, 168, 132, .13);
+  box-shadow: inset 0 0 0 1px rgba(0, 168, 132, .22);
+}
+#tab-conversations .conv-contact-card.is-actionable:active { background: rgba(0, 168, 132, .19); }
+#tab-conversations .conv-contact-card.is-actionable:focus-visible {
+  outline: 2px solid var(--wa-green);
+  outline-offset: -2px;
+}
+#tab-conversations .conv-contact-card.is-resolving { cursor: wait; opacity: .68; }
+#tab-conversations .conv-contact-head { gap: 10px; padding: 10px 11px; }
+#tab-conversations .conv-contact-avatar {
+  width: 42px;
+  height: 42px;
+  flex-basis: 42px;
+  font-size: 14px;
+  box-shadow: none;
+}
+#tab-conversations .conv-contact-info strong {
+  font-size: 13.5px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+#tab-conversations .conv-contact-phone {
+  max-width: 100%;
+  font-size: 11.5px;
+  white-space: normal;
+}
+#tab-conversations .conv-contact-phone > span {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+#tab-conversations .conv-contact-chat {
+  min-height: 36px;
+  padding: 8px 11px;
+  font-size: 12.5px;
+}
+#tab-conversations .conv-document {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  gap: 3px;
+  margin: 0;
+  border-radius: 6px;
+  background: rgba(134, 150, 160, .10);
+}
+#tab-conversations .conv-document-open { gap: 9px; padding: 9px 7px; }
+#tab-conversations .conv-document-open > svg { width: 32px; height: 32px; flex-basis: 32px; }
+#tab-conversations .conv-document-name {
+  overflow: visible;
+  font-size: 12.5px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+  white-space: normal;
+}
+#tab-conversations .conv-document-type { line-height: 1.35; }
+#tab-conversations .msg.is-contact .msg-text,
+#tab-conversations .msg.is-document .msg-text {
+  display: block;
+  padding: 4px 6px 0;
+}
+#tab-conversations .msg.is-contact > .msg-meta,
+#tab-conversations .msg.is-document > .msg-meta { margin-right: 5px; }
+
+/* Figurinha estática ou animada: sem balão, com área proporcional e meta discreta. */
+#tab-conversations .msg.is-sticker,
+[data-theme="light"] #tab-conversations .msg.is-sticker {
+  width: fit-content;
+  max-width: min(170px, 60%);
+  min-width: 0;
+  margin-top: 5px;
+  padding: 0;
+  overflow: visible;
+  background: transparent;
+  box-shadow: none;
+}
+#tab-conversations .msg.is-sticker .conv-msg-sticker {
+  box-sizing: border-box;
+  width: 150px;
+  height: 150px;
+  max-width: 100%;
+  max-height: 160px;
+  aspect-ratio: 1;
+  border-radius: 0;
+  background: transparent;
+  object-fit: contain;
+}
+#tab-conversations .msg.is-sticker .msg-sender {
+  max-width: 160px;
+  margin-bottom: 4px;
+  padding: 0 3px;
+  text-shadow: 0 1px 2px var(--wa-chat-bg);
+}
+#tab-conversations .msg.is-sticker .msg-meta {
+  position: static;
+  min-height: 14px;
+  margin: 2px 0 0;
+  padding: 0 3px;
+  background: transparent;
+  color: var(--wa-secondary);
+  box-shadow: none;
+}
+#tab-conversations .msg.is-sticker .msg-time { font-size: 10.5px; }
+
+@media (max-width: 1100px) {
+  #tab-conversations .msg { max-width: 88%; }
+  #tab-conversations .msg.has-visual-media { max-width: 88%; }
+}
+
+@media (max-width: 700px) {
+  #tab-conversations .conv-messages { padding: 14px 12px; }
+  #tab-conversations .msg { max-width: 92%; }
+  #tab-conversations .msg.has-visual-media { max-width: 92%; }
+  #tab-conversations .msg.is-sticker { max-width: 62%; }
+}
+
+
+/* Bloco de citação dentro da bolha (estilo WhatsApp): barra lateral,
+   autor em destaque e trecho resumido; clique rola até a original. */
+#tab-conversations .msg-quote {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 1px;
+  width: 100%; margin: 0 0 4px; padding: 5px 8px 6px 9px;
+  border: 0; border-left: 3px solid var(--wa-green, #00a884); border-radius: 6px;
+  background: rgba(134, 150, 160, .13);
+  font-family: inherit; text-align: left; cursor: pointer;
+  max-width: 100%;
+}
+#tab-conversations .msg.out .msg-quote {
+  border-left-color: rgba(255, 255, 255, .55);
+  background: rgba(255, 255, 255, .13);
+}
+#tab-conversations .msg-quote-author {
+  font-size: 12px; font-weight: 700; line-height: 1.2;
+  color: var(--wa-green, #00a884);
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+#tab-conversations .msg.out .msg-quote-author { color: inherit; }
+#tab-conversations .msg-quote-author[data-open-private]:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+#tab-conversations .msg-quote-body {
+  font-size: 12.5px; line-height: 1.25; opacity: .92;
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: box;
+}
+#tab-conversations .msg-quote:hover { background: rgba(134, 150, 160, .22); }
+#tab-conversations .msg.out .msg-quote:hover { background: rgba(255, 255, 255, .2); }
+
+/* Destaque temporário da mensagem original ao clicar na citação. */
+#tab-conversations .msg.msg-quoted-flash {
+  animation: msgQuotedFlash 1.8s ease-out;
+}
+@keyframes msgQuotedFlash {
+  0% { box-shadow: 0 0 0 2px var(--wa-green, #00a884); }
+  100% { box-shadow: 0 0 0 2px transparent; }
+}
+
+/* Barra de prévia de resposta acima do campo de digitação. */
+#tab-conversations .conv-reply-bar {
+  display: flex; align-items: center; gap: 9px;
+  margin: 0 10px 6px; padding: 7px 10px;
+  border-left: 3px solid var(--wa-green, #00a884); border-radius: 8px;
+  background: var(--wa-panel, #111b21);
+}
+#tab-conversations .conv-reply-bar[hidden] { display: none; }
+#tab-conversations .conv-reply-bar-icon {
+  display: inline-flex; flex: 0 0 auto; color: var(--wa-green, #00a884);
+}
+#tab-conversations .conv-reply-bar-icon svg { width: 16px; height: 16px; display: block; }
+#tab-conversations .conv-reply-bar-body {
+  display: flex; flex-direction: column; min-width: 0; flex: 1 1 auto;
+}
+#tab-conversations .conv-reply-bar-title {
+  font-size: 12px; font-weight: 700; color: var(--wa-green, #00a884);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+#tab-conversations .conv-reply-bar-text {
+  font-size: 12.5px; color: var(--wa-text-secondary, #8696a0);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+#tab-conversations .conv-reply-bar-close {
+  flex: 0 0 auto; width: 26px; height: 26px; border: 0; border-radius: 50%;
+  background: transparent; color: var(--wa-text-secondary, #8696a0);
+  font-size: 16px; line-height: 1; cursor: pointer;
+}
+#tab-conversations .conv-reply-bar-close:hover { background: rgba(134,150,160,.15); color: var(--wa-text, #e9edef); }
+
+/* Cabeçalho do bloco citado: ícone de resposta + nome do autor (estilo WhatsApp). */
+#tab-conversations .msg-quote-head {
+  display: flex; align-items: center; gap: 5px;
+  max-width: 100%; min-width: 0;
+}
+#tab-conversations .msg-quote-ico {
+  display: inline-flex; flex: 0 0 auto; align-items: center;
+  color: var(--wa-green, #00a884);
+}
+#tab-conversations .msg-quote-ico svg { width: 14px; height: 14px; display: block; }
+#tab-conversations .msg.out .msg-quote-ico { color: inherit; opacity: .85; }
+#tab-conversations .msg-quote-head .msg-quote-author { min-width: 0; }
+
+/* Citação sem id de destino: visual mantido, sem affordance de clique. */
+#tab-conversations .msg-quote.is-static { cursor: default; }
+
+/* Layout fixo da aba Conversas: sem rolagem externa. O painel preenche a
+   altura �til entre as abas e o Console ao vivo; apenas a lista de
+   contatos (.conv-list) e a �rea de mensagens (.conv-messages) rolam,
+   dentro dos respectivos cards. */
+.content:has(#tab-conversations.active) {
+  overflow: hidden;
+}
+
+#tab-conversations.active {
+  overflow: hidden;
+}
+
+/* O min-height:430px de styles.css estourava janelas baixas e for�ava o
+   scroll externo; com overflow interno nos cards, 0 deixa o flex mandar. */
+#tab-conversations .conv-layout {
+  min-height: 0;
+}
+
+/* Impede que o scroll interno "vaze" para o cont�iner pai. */
+#tab-conversations .conv-list,
+#tab-conversations .conv-messages {
+  overscroll-behavior: contain;
+}
+
+/* Lista de conversas: sem faixa branca residual — scrollbar discreta no
+   tema escuro e fundo explícito cobrindo qualquer área morta do card. */
+#tab-conversations .conv-list {
+  background: var(--wa-list);
+  scrollbar-color: rgba(134, 150, 160, 0.35) transparent;
+  scrollbar-width: thin;
+}
+#tab-conversations .conv-list::-webkit-scrollbar { width: 8px; height: 8px; }
+#tab-conversations .conv-list::-webkit-scrollbar-track { background: transparent; }
+#tab-conversations .conv-list::-webkit-scrollbar-thumb {
+  background: rgba(134, 150, 160, 0.28);
+  border-radius: 4px;
+}
+#tab-conversations .conv-list::-webkit-scrollbar-thumb:hover {
+  background: rgba(134, 150, 160, 0.45);
+}
+#tab-conversations .conv-list::-webkit-scrollbar-corner { background: transparent; }
+[data-theme="light"] #tab-conversations .conv-list {
+  scrollbar-color: rgba(0, 0, 0, 0.22) transparent;
+}
+[data-theme="light"] #tab-conversations .conv-list::-webkit-scrollbar-thumb {
+  background: rgba(0, 0, 0, 0.18);
+}

@@ -1,0 +1,61 @@
+# ===== Dependências =====
+node_modules/
+
+# ===== Segredos / credenciais =====
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+
+# ===== Dados, sessões e autenticação WhatsApp (NUNCA versionar) =====
+data/
+sessions/
+userData/
+media/
+logs/
+*.log
+
+# ===== Backups e material de avaliação com dumps sensíveis =====
+backups/
+backup-*/
+migration-eval/node_modules/
+migration-eval/sessions-test/
+migration-eval/baileys-backup-*/
+migration-eval/eval-backup-*/
+migration-eval/backup-stage*/
+migration-eval/**/*.log
+migration-eval/notice-div3-stanza.txt
+
+# ===== Binários Electron na raiz (regeneráveis via node_modules/electron) =====
+*.exe
+*.dll
+*.dat
+*.bin
+/chrome_100_percent.pak
+/chrome_200_percent.pak
+/resources.pak
+/snapshot_blob.bin
+/v8_context_snapshot.bin
+/icudtl.dat
+/LICENSES.chromium.html
+/d3dcompiler_47.dll
+/ffmpeg.dll
+/libEGL.dll
+/libGLESv2.dll
+/vk_swiftshader.dll
+/vk_swiftshader_icd.json
+/vulkan-1.dll
+
+# ===== Arquivos temporários / debug soltos na raiz =====
+/_*.js
+/_*.png
+/_*.txt
+/*.log
+
+# ===== SO / editor =====
+Thumbs.db
+Desktop.ini
+.DS_Store
+*.swp

@@ -1,0 +1,1676 @@
+// Motor de Stories via Baileys 7.3.0 (pacote "baileys") — menção NATIVA
+// de grupos em status@broadcast via statusMentions/statusJidList, com
+// notices groupStatusMentionMessage automáticas do protocolo v7.
+//
+// Substitui o caminho legado @whiskeysockets/baileys 6.7
+// (storyBaileysService.js), que usava contextInfo.mentionedJid —
+// mecanismo antigo que o servidor recusa para menção de grupos.
+//
+// Regras de convivência:
+//  - NUNCA rodar junto com o serviço v6 na mesma identidade (conflito
+//    440 já observado). Este módulo é o ÚNICO motor de Stories ativo;
+//    o v6 permanece no código apenas como referência/legado.
+//  - Sessões reutilizam data/story-sessions/<accountId> — formato de
+//    credenciais compatível com o v7 (validado em migration-eval).
+//  - Um socket por conta; reconnect controlado; QR sob demanda.
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+
+// Mesmo isolamento de storage.js: WHATSAPP_MULTI_DATA_DIR redireciona
+// dados (testes não podem tocar o data/ real — ops/sessões ficam lá).
+const DATA_DIR = process.env.WHATSAPP_MULTI_DATA_DIR || path.join(__dirname, '..', '..', 'data');
+const SESSIONS_DIR = path.join(DATA_DIR, 'story-sessions');
+const PAIRING_STATE_FILE = path.join(DATA_DIR, 'story-pairing-v7.json');
+
+const ENGINE = 'baileys-v7';
+// Teto documentado de menções por Status (API oficial statusMentions e
+// whatsmeow maxStatusMentions): acima disso o servidor rejeita.
+const MAX_STATUS_MENTIONS = 5;
+const GROUP_METADATA_TIMEOUT_MS = 20000;
+const RELAY_TIMEOUT_MS = 30000;
+// ===== Controle de sincronização de grupos =====
+// groupFetchAllParticipating é um IQ pesado (@g.us/w:g2) — o servidor
+// responde rate-overlimit se chamado em rajada. Toda consulta passa por
+// UM ponto (refreshGroups) com: dedup de chamadas simultâneas, TTL de
+// cache, intervalo mínimo entre consultas reais e backoff exponencial
+// em rate-overlimit. O cache NUNCA é esvaziado por falha de sync.
+const GROUPS_CACHE_TTL_MS = 15 * 60 * 1000;
+const GROUPS_MIN_INTERVAL_MS = 30 * 1000;
+const GROUPS_RATE_LIMIT_BASE_MS = 60 * 1000;
+const GROUPS_RATE_LIMIT_MAX_MS = 15 * 60 * 1000;
+const GROUPS_FAIL_MAX_MS = 10 * 60 * 1000;
+// Teto de destinatários no statusJidList: a resolução USync/devices do
+// relayMessage não escala para listas gigantes — acima disso trunca com
+// aviso explícito (parcial nunca é declarado como sucesso total).
+const STATUS_JID_LIST_MAX = Number(process.env.WA_STORY_V7_STATUS_JID_MAX) > 0
+  ? Number(process.env.WA_STORY_V7_STATUS_JID_MAX) : 1000;
+const STATUS_SETTING_DEFAULT = 'contacts';
+const VALID_STATUS_SETTINGS = new Set(['allowlist', 'denylist', 'contacts', 'closefriends', 'customlist']);
+const RECONNECT_BASE_MS = 5000;
+const RECONNECT_MAX_MS = 60000;
+const RECONNECT_MAX_ATTEMPTS = 8;
+// Retry controlado de groupMetadata: falhas TRANSITÓRIAS (timeout,
+// conexão) ganham até 3 tentativas com backoff linear; erros PERMANENTES
+// de permissão (forbidden, não-membro) NUNCA são repetidos — o servidor
+// já respondeu e a resposta não muda sem uma nova condição real.
+const GROUP_META_MAX_ATTEMPTS = 3;
+const GROUP_META_RETRY_BASE_MS = 800;
+
+// Classificação de falhas de consulta de participantes — cada erro
+// recebe um código específico que é PRESERVADO até a UI (nada vira
+// "unknown_error" genérico). retryable=true só para falhas momentâneas.
+function classifyGroupMetadataError(err) {
+  // Erros já codificados pelo próprio fluxo (ex.: GROUP_METADATA_EMPTY
+  // lançado pela validação de resposta sem participantes) preservam o
+  // código e a flag de retry definidos na origem.
+  if (err && err.code === 'GROUP_METADATA_EMPTY') {
+    return { code: 'GROUP_METADATA_EMPTY', retryable: true };
+  }
+  const msg = String((err && (err.message || err)) || err || '');
+  let payload = '';
+  try {
+    if (err && err.output && err.output.payload != null) payload += ' ' + JSON.stringify(err.output.payload);
+    if (err && err.data != null) payload += ' ' + JSON.stringify(err.data);
+  } catch (e) { /* best-effort */ }
+  const blob = `${msg}${payload}`;
+  if (/forbidden|not.?authorized|unauthori[sz]ed|\b401\b|\b403\b/i.test(blob)) {
+    return { code: 'GROUP_METADATA_FORBIDDEN', retryable: false };
+  }
+  // Grupo inexistente/invisível para a conta — distinto de "existe mas
+  // sem autorização de participantes" (permanente nos dois casos).
+  if (/item-not-found|no such group|group.{0,25}(not found|does not exist)|unknown (group|chat)/i.test(blob)) {
+    return { code: 'GROUP_NOT_FOUND', retryable: false };
+  }
+  if (/not.?in.?group|not a participant|not a member|not part of|left the group/i.test(blob)) {
+    return { code: 'GROUP_NOT_ACCESSIBLE', retryable: false };
+  }
+  if (/timed?\s*out|timeout/i.test(msg)) {
+    return { code: 'GROUP_METADATA_TIMEOUT', retryable: true };
+  }
+  if (/logged.?out|401|connection|closed|disconnect|offline|ECONN|ENOTFOUND|EAI_AGAIN|network|not connected|stream errored/i.test(blob)) {
+    return { code: 'BAILEYS_DISCONNECTED', retryable: true };
+  }
+  return { code: 'GROUP_METADATA_ERROR', retryable: false };
+}
+
+function metaError(groupJid, err, cls) {
+  const e = err instanceof Error ? err : new Error(String(err || 'erro de metadata'));
+  // Preserva o código/mensagem originais do Baileys e ACRESCENTA o
+  // código granular — a UI exibe os dois.
+  if (!e.code) e.code = cls.code;
+  e.groupErrorCode = cls.code;
+  e.groupJid = groupJid;
+  e.retryable = cls.retryable;
+  return e;
+}
+
+function baileysPkgVersion() {
+  try {
+    return require('baileys/package.json').version;
+  } catch (err) {
+    return 'desconhecida';
+  }
+}
+
+let baileys = null;
+let baileysLoading = null;
+let baileysError = null;
+
+// baileys v7 é ESM puro: import() dinâmico (mesmo motivo do v6 —
+// require() quebraria no Electron com Node 20).
+function loadBaileys() {
+  if (baileys) return Promise.resolve(baileys);
+  if (!baileysLoading) {
+    baileysLoading = import('baileys')
+      .then(mod => {
+        const m = mod && mod.default && mod.default.makeWASocket ? mod.default : mod;
+        baileys = m || null;
+        if (baileys && !baileys.makeWASocket && mod && mod.makeWASocket) {
+          baileys.makeWASocket = mod.makeWASocket;
+        }
+        return baileys;
+      })
+      .catch(err => {
+        baileysError = (err && (err.message || String(err))) || 'falha ao carregar o módulo';
+        baileys = null;
+        return null;
+      });
+  }
+  return baileysLoading;
+}
+loadBaileys();
+
+// Normaliza JID de participante para o statusJidList: remove device e
+// agente e aceita @s.whatsapp.net (PN) e @lid — o v7 resolve PN→LID e
+// devices internamente (patch PR #3277 + fallbacks de mixed-addressing).
+// Domínios legados do MESMO usuário PN (@c.us, @hosted, @hosted.lid)
+// são convertidos para @s.whatsapp.net — paridade com o normalizeStatusJid
+// do serviço v6 (storyBaileysService.js). JIDs de grupo NUNCA entram:
+// @g.us e demais domínios retornam null.
+function normalizeStatusJid(jid) {
+  const raw = String(jid || '').trim();
+  if (!raw) return null;
+  const at = raw.indexOf('@');
+  if (at < 0) return null;
+  let user = raw.slice(0, at).split(':')[0];
+  let server = raw.slice(at + 1).split(':')[0].toLowerCase();
+  if (server === 'c.us' || server === 'hosted' || server === 'hosted.lid') {
+    server = 's.whatsapp.net';
+  }
+  if (server === 's.whatsapp.net') {
+    // PN nunca carrega sufixo de agente (_agente) — remove antes de validar.
+    const agent = user.indexOf('_');
+    if (agent > -1) user = user.slice(0, agent);
+    if (!user || !/^\d+$/.test(user)) return null;
+    return `${user}@s.whatsapp.net`;
+  }
+  if (server === 'lid') {
+    // @lid tem usuário não-numérico — aceita qualquer usuário não-vazio.
+    if (!user) return null;
+    return `${user}@lid`;
+  }
+  return null;
+}
+
+// Chave de dedup por identidade do usuário (o número/LID antes do @).
+function jidUserKey(jid) {
+  const s = String(jid || '');
+  const at = s.indexOf('@');
+  return (at > -1 ? s.slice(0, at) : s).split(':')[0];
+}
+
+// Monta a audiência do Status: união deduplicada dos JIDs de
+// participantes dos grupos mencionados + a conta dona. Aceita objetos
+// de metadata do v7 ({phoneNumber, id}) ou strings JID.
+// opts.equiv: Map JID→JID com equivalências PN↔LID COMPROVADAS pelos
+// dados do groupMetadata (mesmo participante expondo phoneNumber e
+// lid simultaneamente) — deduplica a mesma pessoa sem associar
+// identidades por aproximação. opts.stats: objeto opcional que recebe
+// stats.unnormalized — JIDs presentes mas não normalizáveis NUNCA
+// desaparecem sem contabilidade.
+function buildStatusAudience(participantLists, selfJid, opts) {
+  const equiv = (opts && opts.equiv) || null;
+  const stats = (opts && opts.stats) || null;
+  const seen = new Set();
+  const out = [];
+  // Chave canônica de identidade: quando há equivalência comprovada,
+  // PN e LID da mesma pessoa colapsam na mesma chave (o lado PN é o
+  // representante canônico — o v7 resolve PN→LID na audiência).
+  const canonKey = (jid) => {
+    const key = jidUserKey(jid);
+    if (!key) return null;
+    if (jid.endsWith('@lid')) {
+      const alt = equiv && equiv.get(jid);
+      if (alt && alt.endsWith('@s.whatsapp.net')) return `pn:${jidUserKey(alt)}`;
+      return `lid:${key}`;
+    }
+    return `pn:${key}`;
+  };
+  const push = (jid) => {
+    const norm = normalizeStatusJid(jid);
+    if (!norm) {
+      // Só contabiliza como "não normalizável" quando havia um valor —
+      // null/'' são ausência de JID (já contados como unresolved antes).
+      if (stats && String(jid || '').trim()) stats.unnormalized = (stats.unnormalized || 0) + 1;
+      return;
+    }
+    const key = canonKey(norm);
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    out.push(norm);
+  };
+  for (const list of participantLists || []) {
+    for (const p of list || []) {
+      // Preferência: phoneNumber (PN) — o v7 mapeia PN→LID na resolução;
+      // sem phoneNumber cai para id quando for PN ou LID válido.
+      const raw = (p && typeof p === 'object')
+        ? (p.phoneNumber || p.id || p.jid || p.raw)
+        : p;
+      push(raw);
+    }
+  }
+  push(selfJid);
+  return out;
+}
+
+function loadPairingDeclined(accountId) {
+  try {
+    const raw = JSON.parse(fs.readFileSync(PAIRING_STATE_FILE, 'utf8'));
+    const map = (raw && raw.declined) || {};
+    if (raw && raw.autoPairDeclined === true && map._global === undefined) map._global = true;
+    return map[String(accountId)] === true || map._global === true;
+  } catch (err) {
+    return false;
+  }
+}
+
+function savePairingDeclined(accountId, value) {
+  try {
+    let map = {};
+    try { map = JSON.parse(fs.readFileSync(PAIRING_STATE_FILE, 'utf8')).declined || {}; } catch (err) {}
+    map[String(accountId)] = !!value;
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(PAIRING_STATE_FILE, JSON.stringify({ declined: map }), 'utf8');
+  } catch (err) { /* best-effort */ }
+}
+
+// ===== Operações de publicação (idempotência por etapa) =====
+// Cada publicação é uma "operação" persistida em data/story-ops.json.
+// O Status publicado NUNCA é reenviado: se a falha aconteceu DEPOIS do
+// status@broadcast ser aceito (ex.: notice de menção rejeitada), a
+// retentativa retoma apenas as notices pendentes — republicar a imagem
+// duplicaria o Status no WhatsApp dos participantes.
+//
+// Estágios: preparing → status_sending → status_published →
+// notices_sending → notices_sent | notices_partially_sent |
+// notices_failed → completed | failed
+const STORY_OPS_FILE = path.join(DATA_DIR, 'story-ops.json');
+const STORY_OPS_CAP = 200;
+// Última privacidade de Status conhecida por conta — cache SOMENTE
+// LEITURA (fetchPrivacySettings nunca altera a conta). Persistido para
+// o painel e para auditorias externas verem o valor real sem publicar.
+const PRIVACY_FILE = path.join(DATA_DIR, 'story-privacy.json');
+
+function loadStoryPrivacy() {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(PRIVACY_FILE, 'utf8'));
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch (err) {
+    return {};
+  }
+}
+
+function saveStoryPrivacy(accountId, value) {
+  try {
+    const map = loadStoryPrivacy();
+    map[String(accountId)] = { status: String(value), at: Date.now() };
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(PRIVACY_FILE, JSON.stringify(map, null, 2), 'utf8');
+  } catch (err) { /* best-effort */ }
+}
+
+function loadStoryOps() {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(STORY_OPS_FILE, 'utf8'));
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch (err) {
+    return {};
+  }
+}
+
+function saveStoryOps(ops) {
+  try {
+    const ids = Object.keys(ops);
+    if (ids.length > STORY_OPS_CAP) {
+      ids.sort((a, b) => (ops[a].updatedAt || 0) - (ops[b].updatedAt || 0));
+      for (const id of ids.slice(0, ids.length - STORY_OPS_CAP)) delete ops[id];
+    }
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(STORY_OPS_FILE, JSON.stringify(ops, null, 2), 'utf8');
+  } catch (err) { /* best-effort — nunca bloqueia a publicação */ }
+}
+
+// Diagnóstico por publicação para o histórico da UI: versão sanitizada
+// das operações de uma conta (sem caminhos de arquivo nem dados de
+// sessão — JIDs de grupo/status já aparecem na interface).
+function storyOpsForAccount(accountId, limit = 25) {
+  const id = String(accountId || '');
+  const ops = Object.values(loadStoryOps())
+    .filter(o => o && String(o.accountId) === id)
+    .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
+    .slice(0, limit)
+    .map(o => ({
+      opId: o.opId,
+      stage: o.stage || null,
+      statusId: o.statusId || null,
+      groups: Array.isArray(o.mentionJids) ? o.mentionJids.length : 0,
+      audienceCount: o.audienceCount || 0,
+      audienceStats: o.audienceStats || null,
+      privacyStatus: o.privacyStatus || null,
+      notices: Array.isArray(o.notices) ? o.notices.map(n => ({
+        target: n.target, ok: !!n.ok, uncertain: !!n.uncertain,
+        noticeId: n.noticeId || null, error: n.error || null
+      })) : [],
+      error: o.error || null,
+      createdAt: o.createdAt || null,
+      updatedAt: o.updatedAt || null
+    }));
+  return ops;
+}
+
+// Fingerprint da MÍDIA pelo CONTEÚDO real do arquivo — não pelo caminho.
+// Mesma imagem em caminhos diferentes = mesma operação; imagem
+// substituída no mesmo caminho = operação nova. Cache por
+// path+mtime+size evita re-hash a cada item da sequência.
+const _mediaFpCache = new Map();
+function storyMediaFingerprint(imagePath) {
+  const p = String(imagePath || '');
+  if (!p) return 'no-media';
+  try {
+    const st = fs.statSync(p);
+    const cacheKey = `${p}|${st.mtimeMs}|${st.size}`;
+    const hit = _mediaFpCache.get(cacheKey);
+    if (hit) return hit;
+    const h = crypto.createHash('sha1');
+    h.update(fs.readFileSync(p));
+    const fp = `sha1:${h.digest('hex').slice(0, 20)}`;
+    if (_mediaFpCache.size > 200) _mediaFpCache.clear();
+    _mediaFpCache.set(cacheKey, fp);
+    return fp;
+  } catch (err) {
+    // Arquivo ilegível: cai no caminho+mtime como fallback — nunca
+    // silencioso: o fingerprint muda se o arquivo mudar de qualquer forma.
+    try {
+      const st = fs.statSync(p);
+      return `path-fallback:${p}|${st.mtimeMs}|${st.size}`;
+    } catch (e) {
+      return `path-fallback:${p}|missing`;
+    }
+  }
+}
+
+// Hash estável do conteúdo: mesma conta + mesma peça + mesmos grupos =
+// MESMA operação (retomada); qualquer mudança de conteúdo = operação
+// nova (publicação nova é legítima).
+function storyOpFingerprint({ accountId, seed, groupJids, mediaFp, text }) {
+  const h = crypto.createHash('sha1');
+  h.update(String(accountId || ''));
+  h.update('|');
+  h.update(String(seed || ''));
+  h.update('|');
+  h.update([...(groupJids || [])].sort().join(','));
+  h.update('|');
+  h.update(String(mediaFp || 'no-media'));
+  h.update('|');
+  h.update(String(text || ''));
+  return h.digest('hex').slice(0, 20);
+}
+
+function silentLogger() {
+  const l = {
+    level: 'silent',
+    child() { return this; },
+    trace() {}, debug() {}, info() {}, warn() {}, error() {}, fatal() {}
+  };
+  return l;
+}
+
+function mediaMimetype(filePath) {
+  const ext = String(filePath || '').split('?')[0].slice(String(filePath || '').lastIndexOf('.')).toLowerCase();
+  if (['.mp4', '.m4v', '.mov', '.3gp'].includes(ext)) return 'video/mp4';
+  if (ext === '.webm') return 'video/webm';
+  if (ext === '.gif') return 'image/gif';
+  return 'image/jpeg';
+}
+
+function isVideoPath(filePath) {
+  return /^video\//.test(mediaMimetype(filePath));
+}
+
+class StoryBaileysV7Service {
+  constructor(onLog, onState, opts = {}) {
+    this.onLog = onLog || (() => {});
+    this.onState = onState || (() => {});
+    this.accountId = String(opts.accountId || 'default');
+    this.accountName = opts.accountName || this.accountId;
+    this.authDir = opts.authDir || path.join(SESSIONS_DIR, this.accountId);
+    this.sock = null;
+    this.status = 'Desconectado';
+    this.qrDataUrl = null;
+    this.user = null;
+    this.connecting = false;
+    this.groupsCache = [];
+    // Estado da sincronização de grupos — INDEPENDENTE do status do
+    // socket: uma falha de sync nunca derruba nem simula desconexão.
+    this.groupsStatus = 'idle'; // idle|syncing|synced|rate-limited|error
+    this.groupsSyncedAt = 0;
+    this._groupsInflight = null;
+    this._groupsNextAttemptAt = 0;
+    this._groupsLastServerCallAt = 0;
+    this._groupsFailStreak = 0;
+    this._groupsSyncLogAt = 0;
+    this._groupsLogSig = null;
+    this.participantsCache = new Map();
+    this.publishRunning = false;
+    this.lastError = null;
+    this.disconnectReason = null;
+    this.lastDisconnect = null;
+    this.lastConnectedAt = null;
+    this.everConnected = false;
+    this.qrAt = 0;
+    this.reconnectAttempts = 0;
+    this.resetting = false;
+    this.autoPairAttempted = false;
+    this.pairingDeclined = loadPairingDeclined(this.accountId);
+    this._reconnectTimer = null;
+    this._version = null;
+    this.lastStoryResult = null;
+    this.relayTimeoutMs = RELAY_TIMEOUT_MS;
+    this.metadataTimeoutMs = GROUP_METADATA_TIMEOUT_MS;
+    this.statusJidListMax = Number(opts.statusJidListMax) > 0 ? Number(opts.statusJidListMax) : STATUS_JID_LIST_MAX;
+    this.statusSetting = VALID_STATUS_SETTINGS.has(String(opts.statusSetting || '').toLowerCase())
+      ? String(opts.statusSetting).toLowerCase()
+      : (VALID_STATUS_SETTINGS.has(String(process.env.WA_STORY_V7_STATUS_SETTING || '').toLowerCase())
+        ? String(process.env.WA_STORY_V7_STATUS_SETTING).toLowerCase()
+        : STATUS_SETTING_DEFAULT);
+    // Privacidade real da conta (cache persistido — atualizada a cada
+    // conexão e a cada publicação; nunca altera a configuração).
+    this.privacyStatus = (loadStoryPrivacy()[this.accountId] || {}).status || null;
+    this.privacyAt = (loadStoryPrivacy()[this.accountId] || {}).at || null;
+  }
+
+  log(msg, type = 'info') {
+    this.onLog({ timestamp: new Date().toLocaleTimeString(), message: `[Vendas][Stories][${this.accountName} · ${this.accountId}][v7] ${msg}`, type });
+  }
+
+  emit() {
+    this.onState({ accountId: this.accountId, engine: ENGINE, ...this.getStatus() });
+  }
+
+  getStatus() {
+    return {
+      accountId: this.accountId,
+      accountName: this.accountName,
+      engine: ENGINE,
+      baileysVersion: baileysPkgVersion(),
+      available: !!baileys,
+      loading: !!baileysLoading && !baileys && !baileysError,
+      error: baileysError,
+      status: this.status,
+      qr: this.qrDataUrl,
+      user: this.user ? { id: this.user.id, name: this.user.name || this.user.id } : null,
+      groupsCount: this.groupsCache.length,
+      groupsStatus: this.groupsStatus,
+      groupsSyncedAt: this.groupsSyncedAt || null,
+      hasSession: this.hasSavedSession(),
+      lastError: this.lastError,
+      disconnectReason: this.disconnectReason,
+      lastDisconnect: this.lastDisconnect || null,
+      lastConnectedAt: this.lastConnectedAt || null,
+      qrAt: this.qrAt || 0,
+      pairingAttempts: this.reconnectAttempts,
+      pairingDeclined: this.pairingDeclined,
+      lastStoryResult: this.lastStoryResult || null,
+      privacyStatus: this.privacyStatus || null,
+      privacyAt: this.privacyAt || null
+    };
+  }
+
+  hasSavedSession() {
+    try {
+      return fs.existsSync(path.join(this.authDir, 'creds.json'));
+    } catch (err) {
+      return false;
+    }
+  }
+
+  autoConnectIfSession() {
+    if (this.hasSavedSession() && this.status === 'Desconectado' && !this.connecting && !this.resetting) {
+      this.log('Sessão de Stories (v7) encontrada — reconectando módulo automaticamente.');
+      this.connect().catch(() => {});
+    }
+  }
+
+  requestAutoPair() {
+    if (this.autoPairAttempted) return;
+    if (this.pairingDeclined) return;
+    if (this.hasSavedSession()) return;
+    if (this.status !== 'Desconectado' || this.connecting || this.resetting) return;
+    if (!baileys) return;
+    this.autoPairAttempted = true;
+    this.connect({ manual: false }).catch(() => {});
+  }
+
+  async connect(opts = {}) {
+    if (!baileys) {
+      await loadBaileys();
+      if (!baileys) {
+        return { success: false, error: `Baileys v7 indisponível${baileysError ? ` (${baileysError})` : ''}.` };
+      }
+    }
+    if (this.status === 'Conectado' && this.sock) return { success: true, status: this.status };
+    if (this.connecting) return { success: false, error: 'Conexão já em andamento.' };
+    this.connecting = true;
+    this.status = 'Conectando';
+    this.lastError = null;
+    this.qrDataUrl = null;
+    this.emit();
+    try {
+      fs.mkdirSync(this.authDir, { recursive: true });
+      const { state, saveCreds } = await baileys.useMultiFileAuthState(this.authDir);
+      if (!this._version) {
+        try { this._version = (await baileys.fetchLatestBaileysVersion()).version; } catch (err) { /* usa default */ }
+      }
+      const sock = baileys.makeWASocket({
+        version: this._version || undefined,
+        auth: state,
+        printQRInTerminal: false,
+        logger: silentLogger(),
+        markOnlineOnConnect: false,
+        syncFullHistory: false,
+        shouldSyncHistoryMessage: () => false
+      });
+      this.sock = sock;
+      sock.ev.on('creds.update', saveCreds);
+      sock.ev.on('connection.update', (u) => this._onConnectionUpdate(u));
+      // 'open' real pode chegar antes do connect() resolver — o estado
+      // é promovido pelo handler; aqui só aguardamos um tick para o
+      // caller saber que o socket foi criado.
+      return { success: true, status: this.status };
+    } catch (err) {
+      this.status = 'Desconectado';
+      this.lastError = String((err && err.message) || err);
+      this.emit();
+      return { success: false, error: this.lastError };
+    } finally {
+      this.connecting = false;
+    }
+  }
+
+  _onConnectionUpdate(u) {
+    const { connection, lastDisconnect, qr } = u || {};
+    if (qr) {
+      const qrcode = require('qrcode');
+      qrcode.toDataURL(qr, { margin: 1, width: 220 })
+        .then(dataUrl => { this.qrDataUrl = dataUrl; this.qrAt = Date.now(); this.emit(); })
+        .catch(() => {});
+      if (this.status !== 'Aguardando QR') {
+        this.status = 'Aguardando QR';
+        this.emit();
+      }
+      return;
+    }
+    if (connection === 'open') {
+      this.everConnected = true;
+      this.reconnectAttempts = 0;
+      this.lastConnectedAt = Date.now();
+      this.lastError = null;
+      this.disconnectReason = null;
+      this.status = 'Conectado';
+      this.user = this.sock && this.sock.user ? this.sock.user : this.user;
+      this.log(`Módulo de Stories v7 conectado como ${this.user && this.user.id}.`);
+      this.emit();
+      // Sync de grupos passa pelo gate de refreshGroups: cache fresco,
+      // chamada em voo ou backoff ativo NÃO geram nova consulta —
+      // reconexões em rajada não viram tempestade de IQ.
+      this.refreshGroups().catch(() => {});
+      // Privacidade real da conta — consulta SOMENTE LEITURA logo após
+      // o socket abrir; alimenta o diagnóstico sem publicar nada.
+      this.refreshPrivacy().catch(() => {});
+      return;
+    }
+    if (connection === 'close') {
+      const err = lastDisconnect && lastDisconnect.error;
+      const code = err && err.output && err.output.statusCode;
+      this.lastDisconnect = { code, at: Date.now(), message: err && err.message ? String(err.message).slice(0, 300) : null };
+      this.disconnectReason = code;
+      this.qrDataUrl = null;
+      const wasConnected = this.status === 'Conectado';
+      this.status = 'Desconectado';
+      this.sock = null;
+      this.user = null;
+      // groupsCache e participantsCache são PRESERVADOS: a última lista
+      // válida continua servindo UI/publicações até a próxima sync —
+      // uma queda de conexão não pode apagar a audiência conhecida.
+      this.groupsStatus = this.groupsCache.length ? 'synced' : 'idle';
+      this.emit();
+      this.log(`Conexão encerrada (código ${code}${baileys && baileys.DisconnectReason ? ` — ${baileys.DisconnectReason[code] || ''}` : ''})${err && err.message ? `: ${String(err.message).slice(0, 160)}` : ''}`, 'warn');
+      if (code === 401 || code === 403) {
+        // Sessão inválida/expulsa: não tenta reconectar — usuário deve
+        // refazer o pareamento. Credenciais preservadas para diagnóstico.
+        this.pairingDeclined = false;
+        return;
+      }
+      // Reconexão controlada: só após ter conectado de verdade (QR
+      // expirado 408 antes do pareamento não gera loop de QR).
+      if (wasConnected || this.everConnected) {
+        this._scheduleReconnect();
+      }
+    }
+  }
+
+  _scheduleReconnect() {
+    if (this._reconnectTimer || this.resetting) return;
+    if (this.reconnectAttempts >= RECONNECT_MAX_ATTEMPTS) {
+      this.lastError = `Reconexões esgotadas (${RECONNECT_MAX_ATTEMPTS} tentativas).`;
+      this.log(this.lastError, 'warn');
+      this.emit();
+      return;
+    }
+    const delay = Math.min(RECONNECT_BASE_MS * Math.pow(2, this.reconnectAttempts), RECONNECT_MAX_MS);
+    this.reconnectAttempts++;
+    this._reconnectTimer = setTimeout(() => {
+      this._reconnectTimer = null;
+      if (this.status === 'Desconectado' && !this.connecting && !this.resetting && this.hasSavedSession()) {
+        this.connect().catch(() => {});
+      }
+    }, delay);
+    if (this._reconnectTimer.unref) this._reconnectTimer.unref();
+  }
+
+  async disconnect() {
+    this._clearReconnect();
+    const sock = this.sock;
+    this.sock = null;
+    this.status = 'Desconectado';
+    this.qrDataUrl = null;
+    this.user = null;
+    this.groupsStatus = this.groupsCache.length ? 'synced' : 'idle';
+    this.emit();
+    if (sock) {
+      try { sock.end(undefined); } catch (err) { /* best-effort */ }
+    }
+    return { success: true };
+  }
+
+  _clearReconnect() {
+    if (this._reconnectTimer) {
+      clearTimeout(this._reconnectTimer);
+      this._reconnectTimer = null;
+    }
+  }
+
+  async reset(opts = {}) {
+    if (this.publishRunning) return { success: false, error: 'Publicação de Story em andamento — tente o reset novamente em instantes.' };
+    this.resetting = true;
+    this._clearReconnect();
+    const sock = this.sock;
+    this.sock = null;
+    this.status = 'Desconectado';
+    this.qrDataUrl = null;
+    this.user = null;
+    this.groupsCache = [];
+    this.groupsStatus = 'idle';
+    this.groupsSyncedAt = 0;
+    this._groupsInflight = null;
+    this._groupsNextAttemptAt = 0;
+    this._groupsLastServerCallAt = 0;
+    this._groupsFailStreak = 0;
+    this._groupsSyncLogAt = 0;
+    this._groupsLogSig = null;
+    this.emit();
+    if (sock) {
+      try { sock.end(undefined); } catch (err) { /* best-effort */ }
+    }
+    // Remove credenciais da sessão de Stories — NÃO toca nas sessões
+    // principais do WhatsApp Web nem em outros módulos.
+    try {
+      if (fs.existsSync(this.authDir)) fs.rmSync(this.authDir, { recursive: true, force: true });
+    } catch (err) {
+      this.resetting = false;
+      return { success: false, error: `Falha ao remover sessão: ${err.message}` };
+    }
+    this.pairingDeclined = false;
+    savePairingDeclined(this.accountId, false);
+    this.resetting = false;
+    this.autoPairAttempted = false;
+    if (opts.reconnect !== false) {
+      // Sem QR automático: o usuário clica Conectar quando quiser.
+    }
+    this.emit();
+    return { success: true, status: this.status };
+  }
+
+  _isRateLimited(err) {
+    const msg = String((err && (err.message || err)) || '');
+    const code = err && err.output && err.output.statusCode;
+    return code === 429 || /rate[-_ ]?overlimit|overlimit|too many/i.test(msg);
+  }
+
+  // Intervalo de backoff após falha de sync: rate-overlimit usa
+  // exponencial longo (o servidor pede espera); outras falhas usam
+  // exponencial curto. O hint do servidor ("retry after N") é honrado
+  // quando presente na mensagem de erro.
+  _groupsBackoffMs(err) {
+    const streak = Math.min(this._groupsFailStreak, 6);
+    if (this._isRateLimited(err)) {
+      const m = String((err && err.message) || '').match(/(?:retry|wait|after)[^\d]*(\d+)/i);
+      const hinted = m ? parseInt(m[1], 10) * 1000 : 0;
+      const exp = GROUPS_RATE_LIMIT_BASE_MS * Math.pow(2, streak);
+      return Math.min(Math.max(hinted, exp), GROUPS_RATE_LIMIT_MAX_MS);
+    }
+    return Math.min(GROUPS_RATE_LIMIT_BASE_MS * Math.pow(2, streak), GROUPS_FAIL_MAX_MS);
+  }
+
+  _logGroupsSync(msg, type = 'warn') {
+    // Dedup: no máximo 1 linha por minuto por conta — o loop de retry
+    // não pode inundar o console com rate-overlimit.
+    const now = Date.now();
+    if (now - this._groupsSyncLogAt < 60000) return;
+    this._groupsSyncLogAt = now;
+    this.log(msg, type);
+  }
+
+  async fetchGroups() {
+    // Sempre passa pelo gate: cache fresco/em voo/backoff retornam sem
+    // nova consulta ao servidor.
+    return this.refreshGroups();
+  }
+
+  async refreshGroups() {
+    if (this._groupsInflight) return this._groupsInflight;
+    const now = Date.now();
+    // Cache fresco ou chamada já agendada: nenhuma consulta nova.
+    if (this.groupsCache.length && now - this.groupsSyncedAt < GROUPS_CACHE_TTL_MS) {
+      return this.groupsCache;
+    }
+    if (now < this._groupsNextAttemptAt) {
+      return this.groupsCache;
+    }
+    // Intervalo mínimo entre consultas reais — mesmo com cache vazio,
+    // duas chamadas seguidas não viram dois IQs.
+    if (now - this._groupsLastServerCallAt < GROUPS_MIN_INTERVAL_MS && this._groupsLastServerCallAt) {
+      this._groupsNextAttemptAt = this._groupsLastServerCallAt + GROUPS_MIN_INTERVAL_MS;
+      return this.groupsCache;
+    }
+    if (!this.sock || this.status !== 'Conectado') {
+      this.groupsStatus = this.groupsCache.length ? 'synced' : 'idle';
+      return this.groupsCache;
+    }
+    const prevStatus = this.groupsStatus;
+    this.groupsStatus = 'syncing';
+    this._groupsLastServerCallAt = now;
+    this._groupsInflight = (async () => {
+      try {
+        const raw = await this.sock.groupFetchAllParticipating();
+        // Baileys 7 retorna um MAPA {jid: metadata} (diferente do array
+        // da v6) — normalizar para lista antes de mapear.
+        const list = Array.isArray(raw) ? raw : Object.values(raw || {});
+        this.groupsCache = list.map(g => ({
+          jid: g.id,
+          name: g.subject || g.id,
+          size: Array.isArray(g.participants) ? g.participants.length : undefined
+        })).filter(g => g.jid && /@g\.us$/.test(g.jid));
+        this.groupsStatus = 'synced';
+        this.groupsSyncedAt = Date.now();
+        this._groupsFailStreak = 0;
+        this._groupsNextAttemptAt = 0;
+        // Log só quando a contagem muda ou passou 10min — reconexões em
+        // rajada não repitam a mesma linha.
+        const sig = `${this.groupsCache.length}:${Math.floor(this.groupsSyncedAt / 600000)}`;
+        if (sig !== this._groupsLogSig) {
+          this._groupsLogSig = sig;
+          this.log(`${this.groupsCache.length} grupo(s) carregados.`);
+        }
+        this.emit();
+      } catch (err) {
+        this._groupsFailStreak++;
+        const rateLimited = this._isRateLimited(err);
+        this.groupsStatus = rateLimited ? 'rate-limited' : 'error';
+        const backoff = this._groupsBackoffMs(err);
+        this._groupsNextAttemptAt = Date.now() + backoff;
+        // Cache preservado: a última lista válida continua em uso.
+        this._logGroupsSync(
+          rateLimited
+            ? `Listagem de grupos limitada pelo servidor (rate-overlimit) — ${this.groupsCache.length} grupo(s) em cache preservados; nova tentativa em ~${Math.round(backoff / 1000)}s.`
+            : `Falha ao listar grupos: ${err.message} — ${this.groupsCache.length} grupo(s) em cache preservados; nova tentativa em ~${Math.round(backoff / 1000)}s.`
+        );
+        if (this.groupsStatus !== prevStatus) this.emit();
+      } finally {
+        this._groupsInflight = null;
+      }
+      return this.groupsCache;
+    })();
+    return this._groupsInflight;
+  }
+
+  async groupParticipants(groupJid) {
+    const info = await this.groupParticipantsDetailed(groupJid);
+    return info.ids;
+  }
+
+  selfJid() {
+    const raw = this.sock && this.sock.user && this.sock.user.id ? String(this.sock.user.id) : '';
+    return normalizeStatusJid(raw);
+  }
+
+  // Participantes de um grupo COM contabilidade PN/LID — base do
+  // diagnóstico de audiência. Retorna { ids, stats } onde stats conta
+  // phoneNumber (PN), só-LID e não resolvidos — nada é descartado em
+  // silêncio. Usa o mesmo cache de 60s de groupParticipants.
+  async groupParticipantsDetailed(groupJid) {
+    const key = String(groupJid || '');
+    const cached = this.participantsCache.get(key);
+    if (cached && cached.detail && Date.now() - cached.at < 60000) {
+      return { ids: cached.detail.map(d => d.raw).filter(Boolean), detail: cached.detail };
+    }
+    if (!this.sock || this.status !== 'Conectado') {
+      // Antes retornava lista vazia em silêncio — o grupo contava como
+      // "resolvido com 0 participantes" e a falha real (socket fora)
+      // sumia do diagnóstico. Agora é erro codificado: entra em
+      // groupsFail e o motivo chega à UI. Socket ausente ≠ sessão não
+      // autenticada — códigos distintos como no pré-voo da publicação.
+      const noSocket = !this.sock;
+      const err = new Error(noSocket
+        ? `Baileys v7 sem socket — consulta de participantes de ${key} impossível.`
+        : `Baileys v7 não conectado (${this.status}) — sessão não autenticada; consulta de participantes de ${key} impossível.`);
+      err.code = noSocket ? 'BAILEYS_DISCONNECTED' : 'SESSION_NOT_AUTHENTICATED';
+      err.groupErrorCode = err.code;
+      err.groupJid = key;
+      err.retryable = true;
+      throw err;
+    }
+    let meta = null;
+    let lastErr = null;
+    for (let attempt = 1; attempt <= GROUP_META_MAX_ATTEMPTS; attempt++) {
+      let timer = null;
+      try {
+        meta = await Promise.race([
+          this.sock.groupMetadata(key),
+          new Promise((_, reject) => {
+            timer = setTimeout(() => {
+              const te = new Error('Timed Out');
+              te.code = 'GROUP_METADATA_TIMEOUT';
+              reject(te);
+            }, this.metadataTimeoutMs);
+          })
+        ]);
+        // Resposta sem lista de participantes utilizável NÃO é audiência
+        // válida: distinguir de "grupo sem membros" (impossível — o
+        // próprio membro está na lista) e de falha de autorização.
+        // Trata como falha recuperável da consulta — retenta e, persistindo,
+        // aborta com GROUP_METADATA_EMPTY em vez de "resolver" 0 pessoas.
+        if (!meta || !Array.isArray(meta.participants) || meta.participants.length === 0) {
+          const empty = new Error(`groupMetadata ${key}: resposta sem lista de participantes utilizável`);
+          empty.code = 'GROUP_METADATA_EMPTY';
+          empty.retryable = true;
+          throw empty;
+        }
+        lastErr = null;
+        break;
+      } catch (err) {
+        lastErr = metaError(key, err, classifyGroupMetadataError(err));
+        if (!lastErr.retryable || attempt >= GROUP_META_MAX_ATTEMPTS) break;
+        const waitMs = GROUP_META_RETRY_BASE_MS * attempt;
+        this.log(`groupMetadata ${key}: ${lastErr.groupErrorCode} — retentativa ${attempt}/${GROUP_META_MAX_ATTEMPTS - 1} em ${waitMs}ms (${String(lastErr.message).slice(0, 120)})`, 'warn');
+        await new Promise(r => setTimeout(r, waitMs));
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    }
+    if (lastErr) throw lastErr;
+    const parts = (meta && meta.participants) || [];
+    const detail = parts.map(p => {
+      // pn/lid guardam os JIDs normalizados quando o MESMO participante
+      // expõe phoneNumber e lid simultaneamente — é a única evidência
+      // verificável (vinda do groupMetadata) para deduplicar PN↔LID da
+      // mesma pessoa na audiência. Nunca se associa por aproximação.
+      const base = { pn: null, lid: null };
+      if (!p || typeof p !== 'object') return { raw: p || null, kind: 'unresolved', ...base };
+      const pn = p.phoneNumber ? normalizeStatusJid(p.phoneNumber) : null;
+      const lidRaw = p.lid || p.id || p.jid || null;
+      const lidJid = lidRaw ? normalizeStatusJid(lidRaw) : null;
+      const lid = lidJid && lidJid.endsWith('@lid') ? lidJid : null;
+      if (p.phoneNumber) {
+        // kind 'pn' mesmo que o phoneNumber não normalize — o valor bruto
+        // segue em raw e será contabilizado como unnormalized na audiência.
+        return { raw: pn || p.phoneNumber, kind: 'pn', pn, lid };
+      }
+      if (lidJid) return { raw: lidJid, kind: 'lid', ...base, lid };
+      // Sem JID utilizável: kind unresolved e raw null — o valor bruto
+      // não normalizável não segue para a audiência (contado aqui como
+      // unresolved; unnormalized é reservado a raws que chegam ao build).
+      return { raw: null, kind: 'unresolved', ...base };
+    });
+    if (this.participantsCache.size > 500) this.participantsCache.clear();
+    this.participantsCache.set(key, { detail, at: Date.now() });
+    return { ids: detail.map(d => d.raw).filter(Boolean), detail };
+  }
+
+  // Privacidade de Status real da conta (categoria 'status' do IQ
+  // privacy). SOMENTE LEITURA — nunca altera a configuração da conta.
+  // O valor é exposto no diagnóstico da publicação; o mapeamento para
+  // status_setting NÃO é presumido (NÃO CONFIRMADO pelo protocolo).
+  async fetchStatusPrivacy() {
+    if (!this.sock || this.status !== 'Conectado' || typeof this.sock.fetchPrivacySettings !== 'function') {
+      return this.privacyStatus || null;
+    }
+    try {
+      const settings = await this.sock.fetchPrivacySettings();
+      const raw = settings && (settings.status !== undefined ? settings.status : settings.Status);
+      if (raw != null) {
+        const v = String(raw);
+        if (v !== this.privacyStatus) {
+          this.privacyStatus = v;
+          this.privacyAt = Date.now();
+          saveStoryPrivacy(this.accountId, v);
+          this.emit();
+        }
+        return v;
+      }
+      return this.privacyStatus || null;
+    } catch (err) {
+      return this.privacyStatus || null;
+    }
+  }
+
+  // Atalho semântico: atualiza o cache de privacidade (leitura) e
+  // devolve o valor — usado no connect e sob demanda pela UI/IPC.
+  async refreshPrivacy() {
+    return this.fetchStatusPrivacy();
+  }
+
+  _opSave(op) {
+    op.updatedAt = Date.now();
+    const ops = loadStoryOps();
+    ops[op.opId] = op;
+    saveStoryOps(ops);
+  }
+
+  _opLoad(opId) {
+    const ops = loadStoryOps();
+    return ops[String(opId)] || null;
+  }
+
+  // Retomada idempotente: o Status JÁ foi publicado (statusId gravado).
+  // Reenvia SOMENTE as notices pendentes — jamais republica a imagem.
+  async _resumeStoryNotices(op, mentionJids) {
+    if (!this.sock || this.status !== 'Conectado') {
+      throw new Error('Módulo de Stories v7 não conectado — operação de menção pendente não pode ser retomada agora.');
+    }
+    if (typeof this.sock.resendStatusMentionNotices !== 'function') {
+      throw new Error('Socket Baileys v7 sem suporte a reenvio de notices — operação de menção não pode ser retomada.');
+    }
+    const statusKey = op.statusKey;
+    if (!statusKey || !statusKey.id) {
+      throw new Error(`Operação ${op.opId} sem statusKey persistido — não é seguro reenviar notices.`);
+    }
+    // Notices já aceitas pelo servidor não são reenviadas (evita
+    // notificação duplicada); falhas e incertas são retomadas.
+    const done = new Set((op.notices || []).filter(n => n && n.ok).map(n => n.target));
+    const pending = (mentionJids || []).filter(j => !done.has(j));
+    op.stage = 'notices_sending';
+    this._opSave(op);
+    this.log(`Story op ${op.opId}: retomando notices de menção — Status ${statusKey.id} já publicado, ${pending.length} notice(s) pendente(s) de ${mentionJids.length}.`);
+    let outcomes = [];
+    try {
+      // onOutcome persiste cada ACK de notice no ato — uma segunda
+      // queda durante a retomada não perde o que já foi confirmado.
+      outcomes = await this.sock.resendStatusMentionNotices(statusKey, pending, (o) => {
+        this._mergeNoticeOutcomes(op, [{
+          target: o.target, noticeId: o.noticeId, ok: o.ok,
+          uncertain: o.uncertain, error: o.error
+        }]);
+        this._opSave(op);
+      });
+    } catch (err) {
+      outcomes = Array.isArray(err && err.outcomes) ? err.outcomes : pending.map(t => ({
+        target: t, noticeId: null, ok: false,
+        uncertain: /timed?\s*out|timeout/i.test(String(err && (err.message || err))),
+        error: String((err && err.message) || err).slice(0, 200)
+      }));
+      err.outcomes = outcomes;
+      err.statusPublished = true;
+      err.statusKey = statusKey;
+      err.opId = op.opId;
+      this._mergeNoticeOutcomes(op, outcomes);
+      op.stage = outcomes.some(o => o.ok) ? 'notices_partially_sent' : 'notices_failed';
+      this._opSave(op);
+      this.lastStoryResult = {
+        engine: ENGINE, state: op.stage, stage: 'notices', resumed: true,
+        operationId: op.opId, statusId: statusKey.id,
+        mentionsValid: mentionJids.length, audience: op.audienceCount || 0,
+        notices: op.notices, error: String((err && err.message) || err).slice(0, 300),
+        at: Date.now()
+      };
+      this.emit();
+      throw err;
+    }
+    this._mergeNoticeOutcomes(op, outcomes);
+    const allOk = (op.notices || []).every(n => n.ok);
+    op.stage = allOk ? 'completed' : 'notices_partially_sent';
+    this._opSave(op);
+    this.lastStoryResult = {
+      engine: ENGINE, state: op.stage, stage: 'done', resumed: true,
+      operationId: op.opId, statusId: statusKey.id,
+      mentionsValid: mentionJids.length, audience: op.audienceCount || 0,
+      notices: op.notices, at: Date.now()
+    };
+    this.emit();
+    return op.audienceCount || 0;
+  }
+
+  _mergeNoticeOutcomes(op, outcomes) {
+    const list = Array.isArray(op.notices) ? op.notices : (op.notices = []);
+    const byTarget = new Map(list.map(n => [n.target, n]));
+    for (const o of outcomes || []) {
+      const prev = byTarget.get(o.target);
+      // 'ok' do servidor é terminal; timeout/incerto pode ser retomado.
+      if (prev && prev.ok && !o.ok) continue;
+      byTarget.set(o.target, {
+        target: o.target, noticeId: o.noticeId || (prev && prev.noticeId) || null,
+        ok: !!o.ok, uncertain: !!o.uncertain, error: o.error || null, at: Date.now()
+      });
+    }
+    op.notices = [...byTarget.values()];
+  }
+
+  // Publica UM Story com menção nativa dos grupos. O v7 cuida de:
+  //  - <meta><mentioned_users> no stanza do Status (statusMentions);
+  //  - statusJidList → resolução de devices/LID e fan-out;
+  //  - notices groupStatusMentionMessage automáticas aos grupos.
+  // operationId (seed do dispatcher) + conteúdo = operação idempotente:
+  // retentativa NUNCA republica um Status já aceito pelo servidor.
+  async publishStoryForGroup(params = {}) {
+    const { groupJid, groupJids, groupName, imagePath, text, diagMode, statusSetting, operationId } = params || {};
+    if (!this.sock || this.status !== 'Conectado') {
+      // Códigos granulares: socket ausente ≠ sessão não autenticada —
+      // a UI mostra causa e recuperação diferentes para cada um.
+      const err = new Error(this.sock
+        ? `Módulo de Stories v7 não conectado — sessão não autenticada (estado: ${this.status}); conecte a conta na aba Spam antes de publicar.`
+        : 'Módulo de Stories v7 não conectado — socket inexistente; publicação impossível.');
+      err.code = this.sock ? 'SESSION_NOT_AUTHENTICATED' : 'BAILEYS_DISCONNECTED';
+      throw err;
+    }
+    if (this.publishRunning) {
+      throw new Error('Publicação de Story já em andamento nesta conta.');
+    }
+    this.publishRunning = true;
+    // Declarados fora do try para o catch registrar a operação certa.
+    let opId = null;
+    try {
+      const jids = [...new Set((Array.isArray(groupJids) ? groupJids : (groupJid ? [groupJid] : []))
+        .map(j => String(j || '')).filter(j => /@g\.us$/.test(j)))];
+      const mode = String(diagMode || '').toLowerCase();
+      const isDiagPlain = mode === 'plain' || mode === 'no-mention';
+      // Menções efetivas: diagMode isola a variável; no caminho normal
+      // todos os grupos selecionados entram em statusMentions.
+      const mentionJids = isDiagPlain ? [] : (mode === 'single' ? jids.slice(0, 1) : jids);
+      if (mentionJids.length > MAX_STATUS_MENTIONS) {
+        const err = new Error(`Menção nativa limitada a ${MAX_STATUS_MENTIONS} grupos por Status — ${mentionJids.length} selecionados. Selecione no máximo ${MAX_STATUS_MENTIONS} grupos.`);
+        err.code = 'TOO_MANY_STATUS_MENTIONS';
+        throw err;
+      }
+
+      const mediaFp = storyMediaFingerprint(imagePath);
+      opId = storyOpFingerprint({
+        accountId: this.accountId, seed: operationId,
+        groupJids: jids, mediaFp, text
+      });
+      const prior = this._opLoad(opId);
+      // Status possivelmente publicado sem confirmação (timeout de ACK
+      // ou crash no meio do relay): NUNCA republicar às cegas — a
+      // imagem duplicaria no WhatsApp dos participantes. Bloqueio por
+      // 24h (vida útil do Status); depois disso uma nova tentativa é
+      // segura porque o Status antigo já expirou.
+      const OP_UNCERTAIN_TTL_MS = 24 * 60 * 60 * 1000;
+      if (prior && (prior.stage === 'status_uncertain' || prior.stage === 'status_sending')
+          && (Date.now() - (prior.updatedAt || 0)) < OP_UNCERTAIN_TTL_MS) {
+        const err = new Error(`Operação de Story com resultado INCERTO (Status pode ter sido publicado sem confirmação) — republicar duplicaria a publicação. Aguardando expiração (~24h) ou altere o conteúdo do item.`);
+        err.code = 'STORY_OP_UNCERTAIN';
+        err.opId = opId;
+        err.statusPublished = false;
+        throw err;
+      }
+      const RESUMABLE = new Set(['status_published', 'notices_sending', 'notices_partially_sent', 'notices_sent', 'notices_failed', 'completed']);
+      if (prior && prior.statusId && RESUMABLE.has(prior.stage)) {
+        if (prior.stage === 'completed') {
+          // Operação já concluída com sucesso — idempotente: retorna o
+          // resultado gravado sem tocar no socket.
+          this.lastStoryResult = {
+            engine: ENGINE, state: 'completed', stage: 'done', resumed: true,
+            operationId: opId, statusId: prior.statusId,
+            mentionsValid: mentionJids.length, audience: prior.audienceCount || 0,
+            notices: prior.notices, at: Date.now()
+          };
+          this.emit();
+          return prior.audienceCount || 0;
+        }
+        return await this._resumeStoryNotices(prior, mentionJids);
+      }
+
+      const op = {
+        opId, accountId: this.accountId, stage: 'preparing',
+        groupJids: jids, mentionJids, imagePath: imagePath || null,
+        statusId: null, statusKey: null, notices: [],
+        audienceCount: 0, createdAt: Date.now(), updatedAt: Date.now()
+      };
+      this._opSave(op);
+
+      // Audiência: união dos participantes dos grupos mencionados +
+      // conta dona. Em diagMode isola apenas o grupo correspondente
+      // (ou só a própria conta em plain/no-mention).
+      const audienceGroups = isDiagPlain ? [] : (mode === 'single' ? mentionJids : jids);
+      const participantLists = [];
+      const groupErrors = [];
+      // Equivalências PN↔LID COMPROVADAS: somente quando o mesmo
+      // participante do groupMetadata expõe phoneNumber e lid juntos.
+      const pnLidEquiv = new Map();
+      let groupsOk = 0;
+      let groupsFail = 0;
+      // Diagnóstico de audiência: nada é descartado em silêncio —
+      // PN resolvido, só-LID, não resolvido, não normalizável e
+      // excluído ficam contados.
+      const audienceStats = { found: 0, pn: 0, lidOnly: 0, unresolved: 0, unnormalized: 0, dedupExcluded: 0 };
+      // Relatório por grupo: diferencia "carregados na lista" de
+      // "metadados obtidos" de "participantes resolvidos" — a UI mostra
+      // exatamente onde cada grupo parou (ok/forbidden/timeout/vazio).
+      const groupReport = [];
+      for (const gj of audienceGroups) {
+        try {
+          const info = await this.groupParticipantsDetailed(gj);
+          for (const d of info.detail) {
+            audienceStats.found++;
+            if (d.kind === 'pn') audienceStats.pn++;
+            else if (d.kind === 'lid') audienceStats.lidOnly++;
+            else audienceStats.unresolved++;
+            if (d.pn && d.lid) {
+              pnLidEquiv.set(d.pn, d.lid);
+              pnLidEquiv.set(d.lid, d.pn);
+            }
+          }
+          participantLists.push(info.ids);
+          groupsOk++;
+          groupReport.push({
+            jid: gj, status: 'ok',
+            participants: info.detail.length, resolved: info.ids.length
+          });
+        } catch (err) {
+          groupsFail++;
+          // Erro por grupo com código granular + mensagem ORIGINAL do
+          // Baileys preservada — vai para a operação e para a UI.
+          const gerr = {
+            groupJid: gj,
+            code: err.groupErrorCode || err.code || 'GROUP_METADATA_ERROR',
+            message: String((err && err.message) || err).slice(0, 300),
+            retryable: err.retryable === true
+          };
+          groupErrors.push(gerr);
+          groupReport.push({
+            jid: gj, status: 'error', code: gerr.code,
+            message: gerr.message, retryable: gerr.retryable
+          });
+          this.log(`Falha ao resolver participantes de ${gj} [${gerr.code}]: ${gerr.message}${gerr.retryable ? ' (recuperável — já retentado)' : ' (erro permanente de permissão/acesso)'}`, 'warn');
+        }
+      }
+      op.groupErrors = groupErrors;
+      op.groupReport = groupReport;
+      // Regra de integridade: com menção nativa, ZERO grupos resolvidos
+      // = audiência não construível — aborta ANTES de publicar (o
+      // Status chegaria a ninguém ou a uma audiência errada).
+      if (mentionJids.length && audienceGroups.length && groupsOk === 0) {
+        const err = new Error(`Audiência não resolvida: nenhum dos ${audienceGroups.length} grupo(s) teve participantes obtidos — publicação abortada antes do envio.`);
+        err.code = 'AUDIENCE_UNRESOLVED';
+        err.groupErrors = groupErrors;
+        err.groupReport = groupReport;
+        op.stage = 'failed';
+        op.error = err.message;
+        this._opSave(op);
+        throw err;
+      }
+      const self = this.selfJid();
+      const audienceDropStats = {};
+      let audience = isDiagPlain
+        ? buildStatusAudience([[]], self)
+        : buildStatusAudience(participantLists, self, {
+            equiv: pnLidEquiv.size ? pnLidEquiv : null,
+            stats: audienceDropStats
+          });
+      audienceStats.unnormalized = audienceDropStats.unnormalized || 0;
+      const audienceTotal = audience.length;
+      if (audience.length > this.statusJidListMax) {
+        this.log(`statusJidList truncado de ${audience.length} para ${this.statusJidListMax} destinatário(s) — excedente NÃO recebe o Story.`, 'warn');
+        audience = audience.slice(0, this.statusJidListMax);
+      }
+      // Participantes excluídos pela dedup/truncamento — contados, não
+      // escondidos: audienceTotal - audience.length.
+      audienceStats.dedupExcluded = Math.max(0, audienceTotal - audience.length);
+      const truncated = audienceTotal > audience.length;
+      // Modo ESTRITO (teste de menção nativa): audiência incompleta
+      // BLOQUEIA a publicação antes de qualquer envio — nada de Status
+      // parcial, nada de notices, nada de "published_partial" como
+      // sucesso. Cada motivo fica registrado na operação e no erro.
+      const strictAudience = params.strictAudience === true || this.strictAudience === true;
+      if (strictAudience && mentionJids.length) {
+        const reasons = [];
+        if (groupsFail > 0) reasons.push(`${groupsFail} grupo(s) falharam na consulta de participantes`);
+        if (audienceStats.unresolved > 0) reasons.push(`${audienceStats.unresolved} participante(s) sem JID resolvível (PN/LID)`);
+        if (audienceStats.unnormalized > 0) reasons.push(`${audienceStats.unnormalized} participante(s) com JID não normalizável`);
+        if (truncated) reasons.push(`audiência truncada de ${audienceTotal} para ${this.statusJidListMax} destinatário(s)`);
+        if (!audience.length) reasons.push('audiência final vazia');
+        if (audienceStats.found === 0) reasons.push('nenhum participante encontrado nos grupos mencionados');
+        if (reasons.length) {
+          const err = new Error(`Audiência incompleta — publicação BLOQUEADA antes do envio: ${reasons.join('; ')}.`);
+          err.code = 'AUDIENCE_INCOMPLETE';
+          err.groupErrors = groupErrors;
+          err.groupReport = groupReport;
+          op.stage = 'failed';
+          op.error = err.message;
+          op.audienceStats = audienceStats;
+          this._opSave(op);
+          throw err;
+        }
+      }
+      this.log(`Story: ${mentionJids.length} menção(ões) nativa(s) [${mentionJids.join(', ')}], audiência ${audience.length}/${audienceTotal} destinatário(s) (${groupsOk} grupo(s) resolvidos, ${groupsFail} falha(s); participantes: ${audienceStats.pn} PN, ${audienceStats.lidOnly} só-LID, ${audienceStats.unresolved} não resolvidos, ${audienceStats.unnormalized} não normalizados${pnLidEquiv.size ? `, ${pnLidEquiv.size / 2} equivalência(s) PN↔LID` : ''})${isDiagPlain ? ` [diag:${mode}]` : ''}${strictAudience ? ' [estrito]' : ''}.`);
+
+      // Privacidade real da conta (somente leitura) — registrada no
+      // diagnóstico; statusSetting efetivo continua explícito/config.
+      const privacyStatus = await this.fetchStatusPrivacy();
+      if (privacyStatus) {
+        this.log(`Privacidade de Status da conta [${this.accountName}]: ${privacyStatus} — statusSetting configurado: ${this.statusSetting} (mapeamento automático NÃO aplicado — não confirmado pelo protocolo).`, 'info');
+      }
+      // statusSetting planejado (mesma precedência do envio abaixo).
+      const plannedSetting = isDiagPlain ? undefined : (VALID_STATUS_SETTINGS.has(String(statusSetting || '').toLowerCase())
+        ? String(statusSetting).toLowerCase() : this.statusSetting);
+      // Gate de privacidade do modo estrito: sem valor real da conta ou
+      // com privacidade divergente do status_setting planejado, o
+      // servidor pode descartar as menções — publicação bloqueada com
+      // motivo explícito em vez de sucesso falso.
+      if (strictAudience && mentionJids.length) {
+        const preReasons = [];
+        if (!privacyStatus) preReasons.push('privacidade de Status da conta desconhecida (fetchPrivacySettings sem resposta)');
+        else if (plannedSetting && privacyStatus !== plannedSetting) {
+          preReasons.push(`privacidade real '${privacyStatus}' diverge do statusSetting planejado '${plannedSetting}' — compatibilidade não confirmada`);
+        }
+        if (preReasons.length) {
+          const err = new Error(`Publicação bloqueada no pré-voo estrito: ${preReasons.join('; ')}.`);
+          // Código granular por motivo: divergência real ≠ privacidade
+          // desconhecida — a UI mostra recuperabilidade diferente.
+          err.code = (!privacyStatus) ? 'PRIVACY_UNKNOWN' : 'PRIVACY_MISMATCH';
+          err.groupErrors = groupErrors;
+          op.stage = 'failed';
+          op.error = err.message;
+          op.privacyStatus = privacyStatus;
+          this._opSave(op);
+          throw err;
+        }
+      }
+
+      const caption = text ? String(text) : undefined;
+      let content;
+      if (imagePath) {
+        const buf = fs.readFileSync(imagePath);
+        const mimetype = mediaMimetype(imagePath);
+        content = isVideoPath(imagePath)
+          ? { video: buf, mimetype, caption }
+          : { image: buf, mimetype, caption };
+      } else {
+        content = { text: caption || ' ' };
+      }
+
+      const opts = {};
+      if (mentionJids.length) opts.statusMentions = mentionJids;
+      opts.statusJidList = audience;
+      // Hooks de crash-safety (patch VENDAS no baileys):
+      //  - onStatusPublished: dispara APÓS o ACK do Status e ANTES da
+      //    primeira notice — grava statusId/statusKey na operação. Uma
+      //    queda neste intervalo deixa a op em 'status_published' e a
+      //    retomada reenvia só as notices pendentes.
+      //  - statusMentionOutcomeHook: cada notice reporta seu outcome
+      //    no instante do ACK — queda no meio do lote preserva as já
+      //    confirmadas e a retomada não as duplica.
+      opts.onStatusPublished = async (key) => {
+        op.stage = 'status_published';
+        op.statusId = (key && key.id) || null;
+        op.statusKey = key ? {
+          remoteJid: key.remoteJid, fromMe: !!key.fromMe, id: key.id,
+          participant: key.participant || null
+        } : null;
+        this._opSave(op);
+      };
+      opts.statusMentionOutcomeHook = (o) => {
+        this._mergeNoticeOutcomes(op, [{
+          target: o.target, noticeId: o.noticeId, ok: o.ok,
+          uncertain: o.uncertain, error: o.error
+        }]);
+        this._opSave(op);
+      };
+      const effSetting = plannedSetting;
+      if (effSetting) opts.statusSetting = effSetting;
+
+      op.stage = 'status_sending';
+      op.audienceCount = audience.length;
+      op.audienceStats = audienceStats;
+      op.privacyStatus = privacyStatus;
+      this._opSave(op);
+      this.lastStoryResult = {
+        engine: ENGINE, state: 'publishing', stage: 'relay',
+        operationId: opId,
+        groupsRequested: jids.length, groupsResolved: groupsOk,
+        mentionsValid: mentionJids.length, audience: audience.length,
+        audienceStats, privacyStatus, groupReport,
+        at: Date.now()
+      };
+      this.emit();
+
+      let msg;
+      let relayTimer = null;
+      try {
+        msg = await Promise.race([
+          this.sock.sendMessage('status@broadcast', content, opts),
+          new Promise((_, reject) => {
+            relayTimer = setTimeout(() => {
+              const e = new Error('Timed Out'); e.code = 'RELAY_TIMEOUT'; reject(e);
+            }, this.relayTimeoutMs);
+          })
+        ]);
+      } finally {
+        if (relayTimer) clearTimeout(relayTimer);
+      }
+      const statusId = msg && msg.key && msg.key.id;
+      // Status aceito + notices aceitas (o v7 lança se qualquer notice
+      // falhar — sendMessage só resolve com TUDO confirmado por ACK).
+      const noticeResults = Array.isArray(msg && msg.statusMentionResults) ? msg.statusMentionResults : [];
+      op.stage = 'completed';
+      op.statusId = statusId || null;
+      op.statusKey = msg && msg.key ? {
+        remoteJid: msg.key.remoteJid, fromMe: !!msg.key.fromMe, id: msg.key.id,
+        participant: msg.key.participant || null
+      } : null;
+      this._mergeNoticeOutcomes(op, noticeResults.map(o => ({
+        target: o.target, noticeId: o.noticeId, ok: o.ok, uncertain: o.uncertain, error: o.error
+      })));
+      this._opSave(op);
+      const partial = groupsFail > 0 || audienceStats.unresolved > 0 || audienceStats.dedupExcluded > 0;
+      this.lastStoryResult = {
+        engine: ENGINE, state: partial ? 'published_partial' : 'published', stage: 'done',
+        operationId: opId, statusId: statusId || null,
+        groupsRequested: jids.length, groupsResolved: groupsOk,
+        mentionsValid: mentionJids.length, audience: audience.length,
+        audienceStats, privacyStatus,
+        groupErrors: groupErrors.length ? groupErrors : null,
+        groupReport,
+        notices: op.notices,
+        at: Date.now()
+      };
+      this.emit();
+      return audience.length;
+    } catch (err) {
+      // Status publicado mas notices falharam: o erro carrega
+      // statusKey/statusPublished do patch do v7 — gravamos a etapa real
+      // para que a PRÓXIMA tentativa retome só as notices, sem duplicar
+      // o Status. O erro continua propagando (a operação NÃO está
+      // completa), mas com identidade de operação para retomada.
+      if (err && err.statusPublished && err.statusKey && err.statusKey.id && opId) {
+        const op = this._opLoad(opId) || {
+          opId, accountId: this.accountId, notices: [], createdAt: Date.now()
+        };
+        op.stage = 'notices_failed';
+        op.statusId = err.statusKey.id;
+        op.statusKey = {
+          remoteJid: err.statusKey.remoteJid, fromMe: !!err.statusKey.fromMe,
+          id: err.statusKey.id, participant: err.statusKey.participant || null
+        };
+        this._mergeNoticeOutcomes(op, Array.isArray(err.outcomes) ? err.outcomes : []);
+        this._opSave(op);
+        err.opId = opId;
+        this.lastStoryResult = {
+          engine: ENGINE, state: 'notices_failed', stage: 'notices',
+          operationId: opId, statusId: err.statusKey.id,
+          notices: op.notices,
+          errorCode: err.code || null,
+          groupErrors: Array.isArray(err.groupErrors) ? err.groupErrors : (op.groupErrors || null),
+          groupReport: op.groupReport || err.groupReport || null,
+          error: String((err && err.message) || err).slice(0, 300),
+          at: Date.now()
+        };
+        this.emit();
+      } else {
+        const kind = /timed?\s*out|timeout/i.test(String(err && err.message || err)) ? 'timeout' : 'failed';
+        // Falha no envio do Status: timeout/ACK incerto = o Status pode
+        // ter saído → 'status_uncertain' (bloqueia republicação por 24h).
+        // Recusa definitiva do servidor = 'failed' (retry é seguro).
+        // Falhas em 'preparing' nunca chegaram ao relay → 'failed'.
+        let persistedReport = null;
+        if (opId) {
+          const opErr = this._opLoad(opId);
+          if (opErr) persistedReport = opErr.groupReport || null;
+          if (opErr && (opErr.stage === 'status_sending' || opErr.stage === 'preparing')) {
+            opErr.stage = (opErr.stage === 'status_sending' && kind === 'timeout') ? 'status_uncertain' : 'failed';
+            opErr.error = String((err && err.message) || err).slice(0, 300);
+            this._opSave(opErr);
+          }
+        }
+        this.lastStoryResult = {
+          engine: ENGINE, state: kind, stage: 'relay',
+          groupsRequested: Array.isArray(groupJids) ? groupJids.length : 1,
+          errorCode: err.code || err.groupErrorCode || null,
+          groupErrors: Array.isArray(err.groupErrors) ? err.groupErrors : null,
+          groupReport: persistedReport || err.groupReport || null,
+          error: String((err && err.message) || err).slice(0, 300),
+          at: Date.now()
+        };
+        this.emit();
+      }
+      throw err;
+    } finally {
+      this.publishRunning = false;
+    }
+  }
+}
+
+class StoryBaileysV7Manager {
+  constructor(onLog, onState, accountsProvider) {
+    this.onLog = onLog || (() => {});
+    this.onState = onState || (() => {});
+    this.accountsProvider = accountsProvider || (() => []);
+    this.sessions = new Map();
+    loadBaileys();
+  }
+
+  providerAccounts() {
+    try {
+      return (this.accountsProvider() || []).filter(a => a && a.id && !a.temporary);
+    } catch (err) {
+      return [];
+    }
+  }
+
+  // Mesma regra do v6: apenas contas de divulgação (Vendas, não
+  // Principal, não temporárias) podem ter sessão de Stories.
+  isEligibleCfg(acc) {
+    return !!(acc && acc.id && !acc.principal && !acc.temporary && (acc.context || 'vendas') === 'vendas');
+  }
+
+  eligibleAccounts() {
+    return this.providerAccounts().filter(a => this.isEligibleCfg(a));
+  }
+
+  isEligibleId(accountId) {
+    const acc = this.providerAccounts().find(a => a.id === String(accountId));
+    return this.isEligibleCfg(acc);
+  }
+
+  accountName(accountId) {
+    const acc = this.providerAccounts().find(a => a.id === accountId);
+    return (acc && acc.name) || accountId;
+  }
+
+  getSession(accountId, create = true) {
+    const id = String(accountId || '');
+    if (!id) return null;
+    let s = this.sessions.get(id);
+    if (!s && create) {
+      s = new StoryBaileysV7Service(this.onLog, () => this.emitAll(), {
+        accountId: id,
+        accountName: this.accountName(id),
+        authDir: path.join(SESSIONS_DIR, id)
+      });
+      this.sessions.set(id, s);
+      this.emitAll();
+    }
+    return s || null;
+  }
+
+  sessionAccountIds() {
+    const ids = new Set(this.sessions.keys());
+    try {
+      if (fs.existsSync(SESSIONS_DIR)) {
+        fs.readdirSync(SESSIONS_DIR, { withFileTypes: true }).forEach(d => {
+          if (d.isDirectory() && d.name !== '_legacy') ids.add(d.name);
+        });
+      }
+    } catch (err) { /* best-effort */ }
+    return [...ids];
+  }
+
+  allAccountIds() {
+    return [...new Set([...this.providerAccounts().map(a => a.id), ...this.sessionAccountIds()])];
+  }
+
+  accountStatus(accountId) {
+    const s = this.sessions.get(String(accountId));
+    const cfgAcc = this.providerAccounts().find(a => a.id === String(accountId));
+    const base = {
+      accountId: String(accountId),
+      accountName: this.accountName(accountId),
+      engine: ENGINE,
+      context: cfgAcc ? (cfgAcc.context || 'vendas') : null,
+      enabled: cfgAcc ? cfgAcc.enabled !== false : true,
+      principal: !!(cfgAcc && cfgAcc.principal),
+      eligible: this.isEligibleCfg(cfgAcc),
+      available: !!baileys,
+      loading: !!baileysLoading && !baileys && !baileysError,
+      error: baileysError,
+      status: 'Desconectado',
+      qr: null,
+      user: null,
+      groupsCount: 0,
+      groupsStatus: 'idle',
+      groupsSyncedAt: null,
+      hasSession: false,
+      lastError: null,
+      disconnectReason: null,
+      lastDisconnect: null,
+      lastConnectedAt: null,
+      qrAt: 0,
+      pairingAttempts: 0,
+      pairingDeclined: false
+    };
+    if (!s) {
+      try { base.hasSession = fs.existsSync(path.join(SESSIONS_DIR, String(accountId), 'creds.json')); } catch (err) {}
+      base.pairingDeclined = loadPairingDeclined(String(accountId));
+      return base;
+    }
+    return { ...base, ...s.getStatus() };
+  }
+
+  getStatus(accountId) {
+    if (accountId) return this.accountStatus(accountId);
+    return this.getAllStatus();
+  }
+
+  getAllStatus() {
+    const accounts = this.allAccountIds().map(id => this.accountStatus(id));
+    const connected = accounts.filter(a => a.status === 'Conectado').length;
+    return {
+      engine: ENGINE,
+      nativeMentions: true,
+      baileysVersion: baileysPkgVersion(),
+      available: !!baileys,
+      loading: !!baileysLoading && !baileys && !baileysError,
+      error: baileysError,
+      status: connected ? 'Conectado' : (accounts.some(a => a.status === 'Aguardando QR') ? 'Aguardando QR' : 'Desconectado'),
+      accounts,
+      connectedCount: connected,
+      eligibleCount: accounts.filter(a => a.eligible !== false).length,
+      totalCount: accounts.length
+    };
+  }
+
+  emitAll() {
+    try { this.onState(this.getAllStatus()); } catch (err) { /* best-effort */ }
+  }
+
+  connect(accountId, opts = {}) {
+    if (!this.isEligibleId(accountId)) {
+      return Promise.resolve({ success: false, error: 'Conta não elegível para Stories — apenas contas de divulgação de Vendas.' });
+    }
+    // Um único socket de pareamento por vez (mesma regra do v6).
+    for (const [id, s] of this.sessions) {
+      if (id !== String(accountId) && (s.status === 'Aguardando QR' || s.status === 'Conectando')) {
+        try { const p = s.disconnect(); if (p && p.catch) p.catch(() => {}); } catch (err) { /* best-effort */ }
+      }
+    }
+    const s = this.getSession(accountId);
+    return s ? s.connect(opts) : Promise.resolve({ success: false, error: 'Conta inválida.' });
+  }
+
+  disconnect(accountId) {
+    const s = this.sessions.get(String(accountId));
+    return s ? s.disconnect() : Promise.resolve({ success: true });
+  }
+
+  reset(accountId, opts = {}) {
+    const s = this.getSession(accountId);
+    return s ? s.reset(opts) : Promise.resolve({ success: false, error: 'Conta inválida.' });
+  }
+
+  async resetAll() {
+    const ids = this.sessionAccountIds();
+    const results = [];
+    for (const id of ids) {
+      const s = this.getSession(id);
+      if (!s) continue;
+      try { results.push({ accountId: id, ...(await s.reset({ reconnect: false })) }); }
+      catch (err) { results.push({ accountId: id, success: false, error: err.message }); }
+    }
+    this.emitAll();
+    return { success: true, reset: results };
+  }
+
+  requestAutoPair(accountId) {
+    if (!this.isEligibleId(accountId)) return;
+    const s = this.getSession(accountId);
+    if (s) s.requestAutoPair();
+  }
+
+  autoConnectIfSession() {
+    for (const acc of this.eligibleAccounts()) {
+      const s = this.getSession(acc.id);
+      if (s) s.autoConnectIfSession();
+    }
+  }
+
+  fetchGroups(accountId) {
+    const s = this.getSession(accountId, false) || this.sessions.get(String(accountId));
+    if (!s) return Promise.resolve([]);
+    return s.fetchGroups();
+  }
+
+  async publishStoryForGroup(accountId, payload) {
+    const s = this.sessions.get(String(accountId));
+    if (!s) throw new Error(`Conta ${accountId} sem sessão de Stories v7.`);
+    return s.publishStoryForGroup(payload);
+  }
+
+  // Privacidade de Status da conta — leitura pura. Conectada: consulta
+  // o servidor agora; desconectada: devolve o último valor conhecido.
+  async statusPrivacy(accountId) {
+    const s = this.sessions.get(String(accountId));
+    if (!s) return null;
+    if (s.sock && s.status === 'Conectado') {
+      try { await s.refreshPrivacy(); } catch (err) { /* best-effort */ }
+    }
+    return { status: s.privacyStatus || null, at: s.privacyAt || null, statusSetting: s.statusSetting };
+  }
+}
+
+let instance = null;
+function getStoryV7Service(onLog, onState, accountsProvider) {
+  if (!instance) instance = new StoryBaileysV7Manager(onLog, onState, accountsProvider);
+  return instance;
+}
+
+// Apenas para testes — não usar em produção.
+function _resetInstanceForTests() {
+  instance = null;
+}
+
+module.exports = {
+  getStoryV7Service,
+  StoryBaileysV7Service,
+  StoryBaileysV7Manager,
+  SESSIONS_DIR,
+  ENGINE,
+  MAX_STATUS_MENTIONS,
+  normalizeStatusJid,
+  jidUserKey,
+  buildStatusAudience,
+  storyOpsForAccount,
+  storyMediaFingerprint,
+  _resetInstanceForTests
+};

@@ -1,0 +1,1178 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>WhatsApp Vendas</title>
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem('wa-theme');
+        if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t);
+        var c = localStorage.getItem('wa-context');
+        if (c === 'vendas' || c === 'lojas') document.documentElement.setAttribute('data-context', c);
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="conversations.css">
+  <link rel="stylesheet" href="accounts.css">
+  <link rel="stylesheet" href="design-system.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Topbar -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon">
+          <img class="brand-app-icon" src="../../assets/app-icon-256.png" alt="">
+        </div>
+        <div class="brand-text">
+          <h1>WhatsApp Vendas</h1>
+          <p>Automação Multi-Instância &amp; Fila Inteligente</p>
+        </div>
+      </div>
+
+      <div class="metrics">
+        <div class="metric">
+          <span class="metric-label">Contas ativas</span>
+          <strong class="metric-value" id="statAccounts">0/0</strong>
+        </div>
+        <div class="metric">
+          <span class="metric-label">Fila de envio</span>
+          <strong class="metric-value" id="statQueue">0/0</strong>
+        </div>
+        <div class="metric" id="routineActivityCard" hidden>
+          <span class="metric-label" id="routineActivityName">Aquecimento</span>
+          <strong class="metric-value" id="routineActivityCount">1 rodando</strong>
+          <span class="metric-subtext" id="routineActivityRemaining"></span>
+        </div>
+        <div class="metric">
+          <span class="metric-label">Status</span>
+          <div class="metric-value metric-badge" id="statDispatcher">
+            <span class="status-dot"></span>
+            <span id="statDispatcherText">Parado</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button id="btnContextToggle" class="context-toggle" type="button" title="Alternar contexto de trabalho" style="display:none">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 16V4m0 0L3 8m4-4l4 4"></path><path d="M17 8v12m0 0l4-4m-4 4l-4-4"></path></svg>
+          <span id="contextToggleLabel">Vendas</span>
+        </button>
+        <div class="theme-toggle" role="group" aria-label="Alternar tema">
+          <button id="btnThemeLight" class="theme-btn" type="button" title="Tema claro" aria-pressed="false">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"></circle><line x1="12" y1="2" x2="12" y2="5"></line><line x1="12" y1="19" x2="12" y2="22"></line><line x1="4.9" y1="4.9" x2="7" y2="7"></line><line x1="17" y1="17" x2="19.1" y2="19.1"></line><line x1="2" y1="12" x2="5" y2="12"></line><line x1="19" y1="12" x2="22" y2="12"></line><line x1="4.9" y1="19.1" x2="7" y2="17"></line><line x1="17" y1="7" x2="19.1" y2="4.9"></line></svg>
+          </button>
+          <button id="btnThemeDark" class="theme-btn" type="button" title="Tema escuro" aria-pressed="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Tabs -->
+    <nav class="tabs">
+      <button class="tab active" data-tab="conversations" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path><path d="M8 9h8"></path><path d="M8 13h5"></path></svg>
+        <span>Conversas</span>
+        <span class="badge" id="convBadge">0</span>
+      </button>
+      <button class="tab" data-tab="settings" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"></line><line x1="4" y1="10" x2="4" y2="3"></line><line x1="12" y1="21" x2="12" y2="12"></line><line x1="12" y1="8" x2="12" y2="3"></line><line x1="20" y1="21" x2="20" y2="16"></line><line x1="20" y1="12" x2="20" y2="3"></line><line x1="1" y1="14" x2="7" y2="14"></line><line x1="9" y1="8" x2="15" y2="8"></line><line x1="17" y1="16" x2="23" y2="16"></line></svg>
+        <span>Spam</span>
+      </button>
+      <button class="tab" data-tab="accounts" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M22 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
+        <span>Contas</span>
+        <span class="badge" id="accountsBadge">0</span>
+      </button>
+      <button class="tab" data-tab="messages" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"></path></svg>
+        <span>Mensagens</span>
+      </button>
+      <button class="tab" data-tab="numbers" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><line x1="3" y1="6" x2="3.01" y2="6"></line><line x1="3" y1="12" x2="3.01" y2="12"></line><line x1="3" y1="18" x2="3.01" y2="18"></line></svg>
+        <span id="tabNumbersLabel">Números</span>
+        <span class="badge" id="queueBadge">0</span>
+      </button>
+      <button class="tab" data-tab="warmup" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path><path d="M8 12h.01"></path><path d="M12 12h.01"></path><path d="M16 12h.01"></path></svg>
+        <span>Aquecimento</span>
+        <span class="badge" id="warmupBadge">0</span>
+      </button>
+    </nav>
+
+    <!-- Conteúdo -->
+    <main class="content">
+      <!-- Aba Contas -->
+      <section id="tab-accounts" class="tab-panel">
+        <div class="panel-head">
+          <div>
+            <h2>Contas</h2>
+            <p>Cada perfil mantém uma sessão isolada do WhatsApp Web.</p>
+          </div>
+          <button id="btnAddAccount" class="btn btn-primary btn-sm" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><line x1="19" y1="8" x2="19" y2="14"></line><line x1="22" y1="11" x2="16" y2="11"></line></svg>
+            Adicionar Novo WhatsApp
+          </button>
+        </div>
+
+        <div id="accountsEmpty" class="empty-state">
+          <div class="empty-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M22 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
+          </div>
+          <h3>Nenhuma conta conectada</h3>
+          <p>Adicione um perfil, abra o QR Code e conecte o primeiro número para começar.</p>
+          <button id="btnAddAccountEmpty" class="btn btn-primary" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><line x1="19" y1="8" x2="19" y2="14"></line><line x1="22" y1="11" x2="16" y2="11"></line></svg>
+            Adicionar Novo WhatsApp
+          </button>
+        </div>
+
+        <div id="accountsGrid" class="accounts-grid"></div>
+      </section>
+
+      <!-- Aba Mensagens -->
+      <section id="tab-messages" class="tab-panel">
+        <div class="messages-wrap">
+        <div class="panel-head">
+          <div>
+            <h2>Mensagens</h2>
+            <p id="messagesPanelSub">Monte o texto da campanha e as variações sorteadas por contato.</p>
+          </div>
+        </div>
+
+        <div class="card composer messages-composer">
+          <div class="card-head card-head-split">
+            <div>
+              <h3>Mensagem</h3>
+              <p id="messagesCardSub">{nome} insere automaticamente o nome da loja da planilha.</p>
+            </div>
+            <div class="card-head-actions">
+              <button id="btnSaveMessage" class="btn btn-primary btn-sm" type="button" disabled aria-disabled="true">Salvar Mensagem</button>
+            </div>
+          </div>
+
+          <div class="composer-scroll">
+          <div class="msg-editor-row">
+          <div id="salesMsgMedia" class="sales-photos-col" style="display:none;">
+            <div class="field-label">Fotos e vídeos <span class="optional">(opcional)</span></div>
+            <div id="messagePhotosList" class="msg-photos-list"></div>
+            <button id="btnAddMessagePhoto" class="btn btn-ghost btn-xs" type="button">+ Adicionar fotos ou vídeos</button>
+          </div>
+          <div class="msg-editor-main">
+          <label class="field-label" for="messageTemplate">Mensagem</label>
+          <textarea id="messageTemplate" class="input" rows="8" placeholder="Digite aqui a mensagem com {nome} para criar ou adicionar variações..."></textarea>
+          <div class="quick-vars" id="quickVarsRow">
+            <button type="button" class="chip" data-insert="{nome}" title="Insere o nome cadastrado na planilha (ou o número, se não houver nome)">{nome}</button>
+          </div>
+          <p class="hint" id="messageNomeHint">{nome} insere automaticamente o nome da loja da planilha.</p>
+          <div id="salesBottomBar" class="sales-bottom-bar" style="display:none;">
+            <div class="cat-picker" id="salesMainCatPicker">
+              <span class="cat-picker-label">Categoria</span>
+              <div class="cat-picker-btns" role="group" aria-label="Categoria da mensagem">
+                <button type="button" class="cat-btn" data-cat="story">Story</button>
+                <button type="button" class="cat-btn" data-cat="grupo">Grupo</button>
+              </div>
+            </div>
+            <button id="btnSaveSalesMsg" class="btn btn-primary btn-sm" type="button">Salvar Mensagem</button>
+          </div>
+          </div>
+          </div>
+          <input id="salesPhotoInput" type="file" accept="image/*,video/*" multiple hidden>
+
+          <div id="variationsBlock">
+          <div class="field-label">Variações da mensagem <span class="optional">(opcional)</span></div>
+          <div id="variationsList" class="variations-list"></div>
+          <p class="hint" id="messageVarHint">Cada variação vira um bloco próprio e é sorteada junto com a mensagem principal para cada contato.</p>
+          </div>
+
+          <div id="salesItemsSection" style="display:none;">
+            <div class="field-label">Produtos salvos <span class="optional" id="salesItemsCount"></span></div>
+            <div id="salesItemsList" class="sales-items-grid"></div>
+          </div>
+          </div>
+        </div>
+        </div>
+      </section>
+
+      <!-- Aba Números -->
+      <section id="tab-numbers" class="tab-panel">
+        <div class="panel-head">
+          <div>
+            <h2 id="numbersTitle">Números</h2>
+            <p id="numbersSubtitle">Planilha, números válidos e fila de transmissão.</p>
+          </div>
+        </div>
+
+        <div id="numbersLayout" class="queue-grid">
+          <div class="card composer">
+            <div class="card-head">
+              <h3 id="composerTitle">Nova leva de envio</h3>
+              <p id="composerSubtitle">Importe a planilha ou cole os números.</p>
+            </div>
+
+            <div class="composer-scroll">
+            <label class="field-label" for="contactsInput" id="contactsLabel">Números</label>
+            <textarea id="contactsInput" class="input" rows="7" placeholder="5583999999999&#10;5583988888888&#10;5521977777777"></textarea>
+            <div class="field-meta">
+              <span id="contactsCount">0 números válidos</span>
+              <span id="contactsHint">1 por linha • com DDD e país</span>
+            </div>
+
+            <div class="import-bar">
+              <button id="btnImportExcel" class="btn btn-ghost btn-import-square" type="button">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="12" y1="18" x2="12" y2="12"></line><line x1="9" y1="15" x2="15" y2="15"></line></svg>
+                <span>Importar Excel</span>
+              </button>
+              <div id="importSummary" class="import-summary" style="display:none;">
+                <span id="importSummaryText"></span>
+                <button id="btnClearImport" class="btn btn-ghost btn-xs" type="button">Limpar</button>
+              </div>
+            </div>
+
+            <div class="composer-actions">
+              <button id="btnAddToQueue" class="btn btn-primary btn-block" type="button">Adicionar à Fila</button>
+            </div>
+            </div>
+          </div>
+
+          <div class="card queue-panel">
+            <div class="queue-head">
+              <div>
+                <h3 id="queueTitle">Fila de transmissão</h3>
+                <p id="queueSummary">0 pendentes</p>
+              </div>
+              <div class="queue-actions">
+                <input id="queueSearch" class="input queue-search-input" type="search" placeholder="Buscar número, loja, conta ou status..." aria-label="Buscar na fila">
+                <button id="btnRetryErrors" class="btn btn-ghost btn-xs" type="button">Reenviar Erros</button>
+                <button id="btnClearCompleted" class="btn btn-ghost btn-xs" type="button">Limpar Concluídos</button>
+                <button id="btnResetQueue" class="btn btn-ghost btn-xs" type="button">Resetar Status</button>
+                <button id="btnClearQueue" class="btn btn-danger-outline btn-xs" type="button">Limpar Fila</button>
+              </div>
+            </div>
+
+            <div class="progress">
+              <div class="progress-track"><div class="progress-bar" id="queueProgress"></div></div>
+              <span class="progress-text" id="queueProgressText">0%</span>
+            </div>
+
+            <div class="queue-table-head">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>Número</th>
+                    <th>Loja / Cidade</th>
+                    <th>Conta</th>
+                    <th>Status</th>
+                    <th>Horário</th>
+                    <th class="col-actions">Ações</th>
+                  </tr>
+                </thead>
+              </table>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <tbody id="queueTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- Layout exclusivo do contexto Vendas: grupos da conta -->
+        <div id="groupsLayout" class="groups-layout" style="display:none;">
+          <div class="card groups-panel">
+            <div class="groups-head">
+              <div>
+                <h3>Grupos da conta de Vendas</h3>
+                <p id="groupsSummary">0 grupos • sincronize para listar os grupos da conta conectada</p>
+              </div>
+              <div class="groups-actions">
+                <select id="groupsAccountSelect" class="input groups-account-select" title="Conta de Vendas"></select>
+                <input id="groupSearch" class="input groups-search" type="text" placeholder="Buscar grupo...">
+                <button id="btnJoinGroups" class="btn btn-primary btn-sm" type="button" title="Entrar nos grupos disponíveis com as contas conectadas">Entrar em grupos</button>
+                <button id="btnPullGroups" class="btn btn-ghost btn-sm" type="button" title="Varre os grupos em busca de links de convite — sem entrar em nenhum grupo">Puxar grupos</button>
+                <button id="btnSendGroups" class="btn btn-ghost btn-sm" type="button" title="Importa uma lista de links de convite em lote para Link de grupos">Enviar grupos</button>
+                <button id="btnGroupLinks" class="btn btn-ghost btn-sm" type="button" title="Todos os links de grupos já encontrados nas varreduras">Link de grupos</button>
+                <button id="btnPurgeGroups" class="btn btn-ghost btn-sm" type="button" title="Remove da lista todos os grupos, mantendo apenas os grupos de links">Limpar grupos</button>
+              </div>
+            </div>
+            <div id="groupsList" class="groups-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Aba Conversas -->
+      <section id="tab-conversations" class="tab-panel active">
+        <div class="conv-layout">
+          <div class="card conv-list-card">
+            <div class="conv-list-head">
+              <div class="conv-list-heading">
+                <div>
+                  <h2>Conversas</h2>
+                  <p id="convListSummary">Carregando conversas...</p>
+                </div>
+                <span class="conv-live" title="Sincronização automática com o WhatsApp"><span></span>Ao vivo</span>
+              </div>
+              <label class="conv-search" for="convSearch">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><line x1="16.5" y1="16.5" x2="21" y2="21"></line></svg>
+                <input id="convSearch" class="input" type="search" placeholder="Buscar nome, número ou mensagem..." autocomplete="off">
+              </label>
+              <div class="conv-kind-filters">
+                <div class="conv-kind-row">
+                  <button type="button" class="conv-kind active" data-kind="all">Todos</button>
+                  <button type="button" class="conv-kind" data-kind="private">Privado</button>
+                  <button type="button" class="conv-kind" data-kind="group">Grupo</button>
+                </div>
+                <button type="button" class="conv-kind conv-kind-wide" data-kind="needs">Precisa responder</button>
+              </div>
+            </div>
+            <div id="convList" class="conv-list"></div>
+          </div>
+
+          <div class="card conv-chat-card">
+            <div id="convChatEmpty" class="conv-empty">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path><path d="M8 9h8"></path><path d="M8 13h5"></path></svg>
+              <p>Selecione uma conversa para ver o histórico e responder.</p>
+            </div>
+
+            <div id="convChat" class="conv-chat" style="display:none;">
+              <div class="conv-chat-head">
+                <div id="convChatAvatar" class="conv-avatar conv-chat-avatar" aria-hidden="true"></div>
+                <div class="conv-chat-title">
+                  <strong id="convChatName">-</strong>
+                  <input id="convChatNameInput" class="conv-chat-name-input" type="text" maxlength="120" placeholder="Nome do contato" autocomplete="off" hidden>
+                  <span id="convChatPhone" class="conv-chat-phone">-</span>
+                </div>
+                <div class="conv-chat-meta">
+                  <span class="badge-account" id="convChatAccount">-</span>
+                  <button id="btnConvRename" class="btn btn-ghost btn-xs conv-rename-btn" type="button" title="Cadastrar ou alterar o nome do contato">✎ Nome</button>
+                  <button id="btnConvDelete" class="btn btn-ghost btn-xs conv-delete-btn" type="button" title="Apagar a conversa e todo o conteúdo dela" aria-label="Apagar conversa"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg></button>
+                  <button id="btnConvToggleReply" class="btn btn-ghost btn-xs" type="button">Marcar como respondido</button>
+                </div>
+              </div>
+
+              <div id="convMetaPanel" class="conv-meta-panel" style="display:none;">
+                <span class="conv-meta-item"><em>Categoria</em><b id="convMetaCategoria">-</b></span>
+                <span class="conv-meta-item"><em>Cidade</em><b id="convMetaCidade">-</b></span>
+                <span class="conv-meta-item"><em>Horário hoje</em><b id="convMetaHorario">-</b></span>
+                <span class="conv-meta-item conv-meta-week"><em>Semana</em><b id="convMetaWeek">-</b></span>
+              </div>
+
+              <div id="convMessages" class="conv-messages"></div>
+
+              <div class="conv-composer">
+                <div id="convComposerLock" class="conv-composer-lock" role="status" hidden></div>
+                <div id="convExpressionPicker" class="conv-expression-picker" role="dialog" aria-label="Emojis e figurinhas" hidden>
+                  <div class="conv-expression-tabs" role="tablist" aria-label="Tipo de expressão">
+                    <button id="convEmojiTab" class="conv-expression-tab active" type="button" role="tab" aria-selected="true" aria-controls="convEmojiPanel" data-expression-tab="emojis">Emojis</button>
+                    <button id="convStickerTab" class="conv-expression-tab" type="button" role="tab" aria-selected="false" aria-controls="convStickerPanel" data-expression-tab="stickers">Figurinhas</button>
+                    <button id="btnConvExpressionClose" class="conv-expression-close" type="button" title="Fechar" aria-label="Fechar emojis e figurinhas">×</button>
+                  </div>
+                  <div id="convEmojiPanel" class="conv-expression-panel" role="tabpanel" aria-labelledby="convEmojiTab">
+                    <label class="conv-emoji-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"></circle><line x1="16.5" y1="16.5" x2="21" y2="21"></line></svg><input id="convEmojiSearch" type="search" placeholder="Buscar emoji" autocomplete="off" aria-label="Buscar emoji"></label>
+                    <div id="convEmojiCategories" class="conv-emoji-categories" role="group" aria-label="Categorias de emojis"></div>
+                    <div id="convEmojiGrid" class="conv-emoji-grid" role="listbox" aria-label="Emojis"></div>
+                  </div>
+                  <div id="convStickerPanel" class="conv-expression-panel" role="tabpanel" aria-labelledby="convStickerTab" hidden>
+                    <div class="conv-sticker-actions"><span>Recentes</span><button id="btnConvAddSticker" type="button">+ Escolher imagem</button></div>
+                    <div id="convStickerGrid" class="conv-sticker-grid"></div>
+                    <p id="convStickerEmpty" class="conv-sticker-empty">Nenhuma figurinha salva. Escolha uma imagem .webp, .png ou .jpg.</p>
+                  </div>
+                </div>
+                <div class="conv-template-row">
+                  <select id="convTemplateSelect" class="input conv-template-select" aria-label="Respostas rápidas">
+                    <option value="">Respostas rápidas…</option>
+                  </select>
+                  <button id="btnConvCorrect" class="conv-correct-btn" type="button" title="Corrigir a resposta em português com o Gemini (não envia nada)" aria-label="Corretor automático">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19.5 8.5a2.1 2.1 0 0 0-3-3L5 17v3z"></path><line x1="13.5" y1="6.5" x2="17.5" y2="10.5"></line></svg>
+                    <span class="conv-correct-label">Corretor automático</span>
+                  </button>
+                </div>
+                <div id="convAttachmentList" class="conv-attachment-list" hidden></div>
+                <div id="convReplyBar" class="conv-reply-bar" hidden>
+                  <span class="conv-reply-bar-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 17 4 12 9 7"></polyline><path d="M20 18v-2a4 4 0 0 0-4-4H4"></path></svg>
+                  </span>
+                  <span class="conv-reply-bar-body">
+                    <span class="conv-reply-bar-title">Respondendo a <strong id="convReplyBarName"></strong></span>
+                    <span id="convReplyBarText" class="conv-reply-bar-text"></span>
+                  </span>
+                  <button id="btnConvReplyCancel" class="conv-reply-bar-close" type="button" title="Cancelar resposta" aria-label="Cancelar resposta">×</button>
+                </div>
+                <div class="conv-input-shell">
+                  <input id="convFileInput" type="file" multiple hidden>
+                  <div id="convAttachMenu" class="conv-attach-menu" role="menu" aria-label="Opções de anexo" hidden>
+                    <button id="convAttachFile" class="conv-attach-item" type="button" role="menuitem">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m21.4 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.82-2.83l8.49-8.48"></path></svg>
+                      <span>Enviar arquivo</span>
+                    </button>
+                    <button id="convAttachContact" class="conv-attach-item" type="button" role="menuitem">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>
+                      <span>Enviar contato</span>
+                    </button>
+                  </div>
+                  <button id="btnConvAttach" class="conv-input-icon conv-attach-btn" type="button" title="Anexar fotos, vídeos, músicas, arquivos ou um contato" aria-label="Anexar" aria-expanded="false" aria-controls="convAttachMenu">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m21.4 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.82-2.83l8.49-8.48"></path></svg>
+                  </button>
+                  <button id="btnConvEmoji" class="conv-input-icon conv-emoji-btn" type="button" title="Emojis e figurinhas" aria-label="Emojis e figurinhas" aria-expanded="false" aria-controls="convExpressionPicker">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M8 14s1.5 2 4 2 4-2 4-2"></path><line x1="9" y1="9" x2="9.01" y2="9"></line><line x1="15" y1="9" x2="15.01" y2="9"></line></svg>
+                  </button>
+                  <input id="convStickerInput" type="file" accept=".webp,.png,.jpg,.jpeg,image/webp,image/png,image/jpeg" hidden>
+                  <textarea id="convReplyInput" class="conv-input-text" rows="1" placeholder="Escreva uma resposta..." aria-label="Escreva uma resposta"></textarea>
+                  <button id="btnConvSend" class="conv-input-icon conv-send-btn" type="button" title="Enviar resposta" aria-label="Enviar mensagem">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>
+                  </button>
+                </div>
+                <div id="convReplyError" class="conv-error" style="display:none;">
+                  <span id="convReplyErrorText" class="conv-error-text"></span>
+                  <button id="btnConvErrorClose" class="conv-error-close" type="button" aria-label="Fechar aviso de erro" title="Fechar">×</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Aba Spam -->
+      <section id="tab-settings" class="tab-panel">
+        <div class="spam-wrap">
+        <div class="panel-head queue-runbar">
+          <div>
+            <h2>Spam</h2>
+            <p>Fila completa e intervalos entre disparos, sem limites de quantidade, hora ou dia.</p>
+          </div>
+          <div class="queue-run-controls">
+            <button id="btnSpamStart" class="btn btn-primary" type="button">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>
+              Iniciar Fila
+            </button>
+            <button id="btnSpamPause" class="btn btn-ghost" type="button" disabled>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="4" width="4" height="16"></rect><rect x="14" y="4" width="4" height="16"></rect></svg>
+              <span id="btnSpamPauseText">Pausar</span>
+            </button>
+            <button id="btnSpamStop" class="btn btn-danger" type="button" disabled>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="1.5"></rect></svg>
+              Parar
+            </button>
+          </div>
+        </div>
+        <div class="card warmup-control-card spam-execution-card">
+          <div class="warmup-status-grid">
+            <div class="warmup-status-item"><span>Próximo disparo</span><strong id="spamNextDispatch">-</strong></div>
+            <div class="warmup-status-item"><span>Fim estimado da fila</span><strong id="spamCompletion">-</strong></div>
+            <div class="warmup-status-item"><span>Execução</span><strong>Sem limite de quantidade, hora ou dia</strong></div>
+          </div>
+        </div>
+        <div id="salesContextBar" class="sales-context-bar" style="display:none;">
+          <div class="sales-context-info">
+            <strong>Contexto Vendas</strong>
+            <p id="salesContextInfo">Escolha o modo de disparo: <b>Grupos</b> ou <b>Stories</b> — nunca mensagens em conversas privadas.</p>
+          </div>
+          <div class="sales-targets" role="group" aria-label="Alvos de vendas">
+            <span class="sales-targets-label">Enviar para:</span>
+            <button type="button" class="sales-target active" data-target="groups">Grupos</button>
+            <button type="button" class="sales-target" data-target="stories">Stories</button>
+          </div>
+        </div>
+        <div id="salesMsgPickerCard" class="card sales-msg-picker" style="display:none;">
+          <div class="sales-msg-picker-head">
+            <div>
+              <h3>Escolher Mensagem da Campanha</h3>
+              <p id="salesMsgPickerSub">Categoria Grupo</p>
+            </div>
+          </div>
+          <div id="salesMsgOptions" class="sales-msg-options"></div>
+        </div>
+        <div id="salesStoryGroupsCard" class="card sales-story-groups" style="display:none;">
+          <div class="sales-msg-picker-head">
+            <div>
+              <h3>Grupos mencionados no Story</h3>
+            </div>
+          </div>
+          <div class="story-baileys-bar">
+            <div class="story-baileys-top">
+              <span id="storyBaileysBadge" class="story-baileys-badge">Stories: Desconectado</span>
+            </div>
+            <div id="storyBaileysAccounts" class="story-baileys-accounts"></div>
+            <div id="storyBaileysQrPanel" class="story-baileys-qr-panel"></div>
+            <div id="storyBlockedBar" class="story-panel" style="display:none;">
+              <div class="story-panel-head">
+                <span class="story-panel-title">Stories</span>
+                <span id="storyPanelSummary" class="story-panel-summary"></span>
+                <span class="story-panel-head-actions">
+                  <button id="btnStoryPending" class="btn btn-ghost btn-xs story-fold-btn" type="button" title="Pendências de revisão">Pendências</button>
+                  <button id="btnStoryHistory" class="btn btn-ghost btn-xs story-fold-btn" type="button" title="Histórico de circuitos e erros">Histórico</button>
+                  <button id="btnStoryAdvanced" class="btn btn-ghost btn-xs story-fold-btn" type="button" title="Sondas e diagnósticos avançados">Avançado</button>
+                </span>
+              </div>
+              <div id="storyAccountRows" class="story-rows"></div>
+              <div id="storyAccountDetail" class="story-detail" style="display:none;"></div>
+              <div id="storyPendingBox" class="story-fold" style="display:none;">
+                <div id="storyBlockedList" class="story-blocked-list"></div>
+                <div class="story-fold-actions">
+                  <button id="btnStoryBlockedRetry" class="btn btn-ghost btn-xs" type="button" title="Reenvia a peça como postagem normal nos grupos registrados">Reenviar nos grupos</button>
+                  <button id="btnStoryBlockedArchive" class="btn btn-ghost btn-xs" type="button" title="Arquiva itens já resolvidos">Arquivar resolvidos</button>
+                  <button id="btnStoryBlockedArchivePending" class="btn btn-ghost btn-xs" type="button" title="Arquiva itens pendentes">Arquivar pendentes</button>
+                  <button id="btnStoryBlockedRestore" class="btn btn-ghost btn-xs" type="button" title="Recupera itens pendentes arquivados">Recuperar arquivados</button>
+                </div>
+              </div>
+              <div id="storyHistoryBox" class="story-fold" style="display:none;">
+                <div id="storyHistoryList" class="story-history-list"></div>
+              </div>
+              <div id="storyDiagBox" class="story-fold" style="display:none;">
+                <div class="story-fold-actions">
+                  <button id="btnStoryWebDiag" class="btn btn-ghost btn-xs" type="button" title="Diagnóstico Web somente leitura em todas as contas conectadas">Diagnóstico Web (todas)</button>
+                  <button id="btnStoryProbeDiag" class="btn btn-ghost btn-xs" type="button" title="Sonda isolada de status@broadcast — publica Story de verdade, use com cuidado">Testar Status (Baileys)</button>
+                </div>
+                <div class="field-meta">Diagnósticos são somente leitura — não publicam nem alteram circuitos.</div>
+              </div>
+            </div>
+          </div>
+          <label class="check-row story-groups-all">
+            <input type="checkbox" id="storyGroupsAll">
+            <span>Todos os grupos ativos</span>
+          </label>
+          <div id="storyGroupsList" class="story-groups-list"></div>
+        </div>
+        <div id="settingsForm">
+          <div class="card spam-random-card">
+            <button id="btnRandomizeTimes" class="btn btn-secondary spam-random-btn" type="button">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="4"></rect><circle cx="8.5" cy="8.5" r="1.4"></circle><circle cx="15.5" cy="15.5" r="1.4"></circle><circle cx="15.5" cy="8.5" r="1.4"></circle><circle cx="8.5" cy="15.5" r="1.4"></circle></svg>
+              Aleatorizar Tempos e Intervalos
+            </button>
+          </div>
+
+          <div class="settings-grid">
+            <div class="card settings-card">
+              <div class="card-head">
+                <h3>Simulação de Digitação</h3>
+                <p>Velocidade humana por caractere.</p>
+              </div>
+              <div class="field-row">
+                <div class="field">
+                  <label for="minCharDelay">Delay mínimo (ms)</label>
+                  <input id="minCharDelay" class="input" type="number" min="10" max="1000" step="5" required>
+                </div>
+                <div class="field">
+                  <label for="maxCharDelay">Delay máximo (ms)</label>
+                  <input id="maxCharDelay" class="input" type="number" min="20" max="2000" step="5" required>
+                </div>
+              </div>
+              <div class="speed-preview" id="charDelayPreview">~100 ms/letra</div>
+            </div>
+
+            <div class="card settings-card">
+              <div class="card-head">
+                <h3>Intervalos entre Disparos</h3>
+                <p id="spamIntervalSub">Pausas anti-bloqueio entre contatos.</p>
+              </div>
+              <div class="field-row">
+                <div class="field">
+                  <label for="minContactDelay" id="minContactLabel">Mín. entre contatos (s)</label>
+                  <input id="minContactDelay" class="input" type="number" min="1" max="3600" required>
+                </div>
+                <div class="field">
+                  <label for="maxContactDelay" id="maxContactLabel">Máx. entre contatos (s)</label>
+                  <input id="maxContactDelay" class="input" type="number" min="1" max="3600" required>
+                </div>
+              </div>
+            </div>
+
+            <div class="card settings-card">
+              <div class="card-head">
+                <h3>Limites por Conta</h3>
+                <p>Tetos anti-bloqueio: envios por hora e por dia (fila + aquecimento somados). Contas novas têm limites reduzidos automaticamente.</p>
+              </div>
+              <div class="field-row">
+                <div class="field">
+                  <label for="maxSendsPerHour">Máx. envios/hora</label>
+                  <input id="maxSendsPerHour" class="input" type="number" min="1" max="500" step="1" required>
+                </div>
+                <div class="field">
+                  <label for="maxSendsPerDay">Máx. envios/dia</label>
+                  <input id="maxSendsPerDay" class="input" type="number" min="1" max="2000" step="1" required>
+                </div>
+              </div>
+            </div>
+
+            <div class="card settings-card">
+              <div class="card-head">
+                <h3>Ações Sensíveis</h3>
+                <p>Intervalo mínimo e teto diário para entrar/sair de grupos e iniciar novas conversas — ações que o WhatsApp mais vigia.</p>
+              </div>
+              <div class="field-row">
+                <div class="field">
+                  <label for="paceGroupJoinMinSec">Entrar em grupo: intervalo (s)</label>
+                  <input id="paceGroupJoinMinSec" class="input" type="number" min="0" max="600" step="1" required>
+                </div>
+                <div class="field">
+                  <label for="paceGroupJoinMaxDay">Entrar em grupo: máx./dia</label>
+                  <input id="paceGroupJoinMaxDay" class="input" type="number" min="1" max="500" step="1" required>
+                </div>
+              </div>
+              <div class="field-row">
+                <div class="field">
+                  <label for="paceGroupLeaveMinSec">Sair de grupo: intervalo (s)</label>
+                  <input id="paceGroupLeaveMinSec" class="input" type="number" min="0" max="600" step="1" required>
+                </div>
+                <div class="field">
+                  <label for="paceGroupLeaveMaxDay">Sair de grupo: máx./dia</label>
+                  <input id="paceGroupLeaveMaxDay" class="input" type="number" min="1" max="1000" step="1" required>
+                </div>
+              </div>
+              <div class="field-row">
+                <div class="field">
+                  <label for="paceNewChatMinSec">Nova conversa: intervalo (s)</label>
+                  <input id="paceNewChatMinSec" class="input" type="number" min="0" max="600" step="1" required>
+                </div>
+                <div class="field">
+                  <label for="paceNewChatMaxDay">Nova conversa: máx./dia</label>
+                  <input id="paceNewChatMaxDay" class="input" type="number" min="1" max="1000" step="1" required>
+                </div>
+              </div>
+            </div>
+
+            <div class="card settings-card">
+              <div class="card-head">
+                <h3>Descanso Noturno</h3>
+                <p>Pausa aquecimento e fila de envios na janela configurada — ciclos mais naturais, como uma pessoa dormindo. Desligado por padrão.</p>
+              </div>
+              <label class="account-rotation" style="margin-bottom:10px">
+                <span class="switch">
+                  <input type="checkbox" id="quietHoursEnabled">
+                  <span class="slider"></span>
+                </span>
+                <span><strong>Ativar janela de descanso</strong><small>Pausar rotinas de envio no horário abaixo</small></span>
+              </label>
+              <div class="field-row">
+                <div class="field">
+                  <label for="quietStart">Início do descanso</label>
+                  <input id="quietStart" class="input" type="time" required>
+                </div>
+                <div class="field">
+                  <label for="quietEnd">Fim do descanso</label>
+                  <input id="quietEnd" class="input" type="time" required>
+                </div>
+              </div>
+              <small id="quietStatusHint" class="hint" aria-live="polite"></small>
+            </div>
+
+            <div class="card settings-card">
+              <div class="card-head">
+                <h3>Ritmo por Horário</h3>
+                <p>Alongamento automático dos intervalos fora do horário comercial — início do dia, fim de tarde e madrugada ficam mais espaçados, como uma pessoa que trabalha menos fora do pico. Só alonga, nunca encurta. O Descanso Noturno continua mandando: dentro da janela de descanso as rotinas pausam por completo.</p>
+              </div>
+              <label class="account-rotation" style="margin-bottom:10px">
+                <span class="switch">
+                  <input type="checkbox" id="dayCadenceEnabled">
+                  <span class="slider"></span>
+                </span>
+                <span><strong>Ativar ritmo adaptativo</strong><small>Padrão: manhã 1,35x · fim de tarde 1,5x · madrugada 1,8x</small></span>
+              </label>
+              <small id="dayCadenceHint" class="hint" aria-live="polite"></small>
+            </div>
+
+            <div class="card settings-card">
+              <div class="card-head">
+                <h3>Presença em Ociosidade</h3>
+                <p>Sinais de vida quando as contas estão paradas: de tempos em tempos (a cada 2–6h, aleatório) uma conta conectada e sem rotina ativa marca "digitando..." por alguns segundos numa conversa que recebeu mensagem — como uma pessoa que começou a responder e desistiu. Nunca envia mensagem e nunca mexe em grupos.</p>
+              </div>
+              <label class="account-rotation" style="margin-bottom:10px">
+                <span class="switch">
+                  <input type="checkbox" id="ambientPresenceEnabled">
+                  <span class="slider"></span>
+                </span>
+                <span><strong>Ativar presença ambiente</strong><small>Padrão: ligado — contas nunca ficam "mortas" o dia inteiro</small></span>
+              </label>
+            </div>
+
+          </div>
+
+        </div>
+        </div>
+      </section>
+
+      <!-- Aba Aquecimento -->
+      <section id="tab-warmup" class="tab-panel">
+        <div class="panel-head queue-runbar">
+          <div>
+            <h2>Aquecimento entre Contas</h2>
+            <p>Motor inteligente de aquecimento com conversas naturais entre os números conectados.</p>
+          </div>
+          <div class="queue-run-controls">
+            <button id="btnWarmupStart" class="btn btn-primary" type="button">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>
+              Iniciar Aquecimento
+            </button>
+            <button id="btnWarmupPause" class="btn btn-ghost" type="button" disabled>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="4" width="4" height="16"></rect><rect x="14" y="4" width="4" height="16"></rect></svg>
+              <span id="btnWarmupPauseText">Pausar</span>
+            </button>
+            <button id="btnWarmupStop" class="btn btn-danger" type="button" disabled>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="1.5"></rect></svg>
+              Parar
+            </button>
+          </div>
+        </div>
+
+        <div class="warmup-grid">
+          <div class="card">
+            <div class="card-head">
+              <h3>Participantes</h3>
+              <p>Selecione no mínimo 2 contas e cadastre o número/JID de cada uma.</p>
+            </div>
+            <p id="warmupSelectionHint" class="warmup-selection-hint" role="status">Selecione ao menos 2 contas conectadas.</p>
+            <div id="warmupParticipants" class="participant-list"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h3>Tipos de Conteúdo</h3>
+              <p>Arquivos de mídia são lidos das pastas locais de aquecimento.</p>
+            </div>
+            <div class="content-checks" id="warmupContentChecks">
+              <div class="content-check-item">
+                <label class="check-row"><input type="checkbox" id="warmupTypeText" checked><span>Texto</span><em class="media-count">sempre</em></label>
+                <span class="media-hint">Conversas naturais e respostas em cadeia</span>
+              </div>
+              <div class="content-check-item">
+                <label class="check-row"><input type="checkbox" id="warmupTypeAudio" checked><span>Áudio</span><em class="media-count" id="warmupCountAudio">0</em></label>
+                <div class="media-actions"><button type="button" data-warmup-add="audio">+ Arquivos</button><button type="button" data-warmup-folder="audio">Abrir pasta</button></div>
+              </div>
+              <div class="content-check-item">
+                <label class="check-row"><input type="checkbox" id="warmupTypePhoto" checked><span>Foto / Imagem</span><em class="media-count" id="warmupCountPhoto">0</em></label>
+                <div class="media-actions"><button type="button" data-warmup-add="photo">+ Arquivos</button><button type="button" data-warmup-folder="photo">Abrir pasta</button></div>
+              </div>
+              <div class="content-check-item">
+                <label class="check-row"><input type="checkbox" id="warmupTypeExtras"><span>Outros / Figurinha / Documento</span><em class="media-count" id="warmupCountExtras">0</em></label>
+                <div class="media-actions"><button type="button" data-warmup-add="extras">+ Arquivos</button><button type="button" data-warmup-folder="extras">Abrir pasta</button></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h3>Ritmo do Aquecimento</h3>
+              <p>Somente o intervalo entre turnos; sem cotas de quantidade, hora ou dia.</p>
+            </div>
+            <div class="field-row">
+              <div class="field">
+                <label for="warmupMinTurn">Turno mín. (s)</label>
+                <input id="warmupMinTurn" class="input" type="number" min="5" max="3600" required>
+              </div>
+              <div class="field">
+                <label for="warmupMaxTurn">Turno máx. (s)</label>
+                <input id="warmupMaxTurn" class="input" type="number" min="5" max="3600" required>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h3>Integração Gemini</h3>
+              <p>Opcional — sem chave, o motor usa respostas locais prontas.</p>
+            </div>
+            <div class="field-row">
+              <div class="field">
+                <label for="warmupApiKey">Chave da API Gemini</label>
+                <input id="warmupApiKey" class="input" type="password" placeholder="Deixe em branco para usar fallback local">
+              </div>
+              <div class="field">
+                <label for="warmupApiModel">Modelo Gemini</label>
+                <input id="warmupApiModel" class="input" type="text" value="gemini-3.5-flash-lite" placeholder="gemini-3.5-flash-lite">
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card warmup-control-card">
+          <div class="card-head">
+            <h3>Monitoramento</h3>
+            <p>Estado atual do motor de aquecimento em tempo real.</p>
+          </div>
+          <div class="warmup-status-grid">
+            <div class="warmup-status-item is-primary"><span>Status</span><strong id="warmupStatus">Parado</strong></div>
+            <div class="warmup-status-item"><span>Conversa atual</span><strong id="warmupPair">-</strong></div>
+            <div class="warmup-status-item"><span>Última ação</span><strong id="warmupLastAction">-</strong></div>
+            <div class="warmup-status-item"><span>Próximo turno</span><strong id="warmupNextTurn">-</strong></div>
+            <div class="warmup-status-item"><span>Duração da operação</span><strong id="warmupCompletion">Contínua até parar</strong></div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Console -->
+    <footer class="console" id="consoleFooter">
+      <div class="console-bar">
+        <div class="console-status"><span class="pulse-dot"></span><span>Console ao vivo</span></div>
+        <div class="console-filters">
+          <button type="button" class="log-filter active" data-filter="all">Todos</button>
+          <button type="button" class="log-filter" data-filter="success">Sucesso</button>
+          <button type="button" class="log-filter" data-filter="error">Erros</button>
+          <button type="button" class="log-filter" data-filter="warn">Avisos</button>
+        </div>
+        <button id="btnConsoleToggle" class="btn btn-ghost btn-xs console-toggle" type="button" title="Minimizar console" aria-expanded="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+          <span>Minimizar</span>
+        </button>
+        <button id="btnClearLogs" class="btn btn-ghost btn-xs" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>Limpar logs</button>
+        <button id="btnCopyLogs" class="btn btn-ghost btn-xs" type="button" title="Copiar todos os logs do console"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg><span>Copiar tudo</span></button>
+        <button id="btnExportDossier" class="btn btn-ghost btn-xs" type="button" title="Exportar dossiês forenses (WARN/ERROR/FATAL) em TXT — JSON disponível no campo forensic de cada entrada"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline></svg><span>Dossiês</span></button>
+      </div>
+      <div id="consoleLogs" class="console-body"></div>
+    </footer>
+  </div>
+
+  <!-- Modal de configuração do grupo (engrenagem) -->
+  <div id="modalGroupConfig" class="modal-overlay">
+    <div class="modal-content modal-wide">
+      <div class="modal-header">
+        <div>
+          <h4 id="groupModalTitle">Configurar grupo</h4>
+          <p id="groupModalSub">Textos e fotos enviados neste grupo. Salva automaticamente.</p>
+        </div>
+        <button id="btnCloseGroupModal" class="btn-icon" type="button" aria-label="Fechar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>
+      </div>
+      <div class="modal-body group-modal-body">
+        <label class="check-row">
+          <input type="checkbox" id="groupEnabledCheck" checked>
+          <span>Grupo ativo — participa dos disparos de Vendas</span>
+        </label>
+
+        <div class="group-modal-section">
+          <div class="group-modal-section-head">
+            <label class="field-label">Textos (rotação no envio)</label>
+            <button id="btnAddGroupText" class="btn btn-ghost btn-xs" type="button">+ Adicionar texto</button>
+          </div>
+          <div id="groupTextsList" class="group-texts-list"></div>
+        </div>
+
+        <div class="group-modal-section">
+          <div class="group-modal-section-head">
+            <label class="field-label">Mensagem da campanha</label>
+          </div>
+          <select id="groupMsgRefSelect" class="input"></select>
+          <p class="field-meta">Vincula uma mensagem/variação da categoria Grupo da aba Mensagens a este grupo.</p>
+        </div>
+
+        <div class="group-modal-section">
+          <div class="group-modal-section-head">
+            <label class="field-label">Fotos</label>
+            <button id="btnAddGroupPhoto" class="btn btn-ghost btn-xs" type="button">+ Adicionar fotos</button>
+          </div>
+          <input id="groupPhotoInput" type="file" accept="image/*" multiple hidden>
+          <div id="groupPhotosList" class="group-photos-list"></div>
+        </div>
+
+        <div id="groupSaveStatus" class="field-meta group-save-status">Alterações salvas automaticamente.</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal player de vídeo (Produtos salvos - Vendas) -->
+  <div id="modalVideoPreview" class="modal-overlay video-modal-overlay">
+    <div class="modal-content video-modal-content" role="dialog" aria-modal="true" aria-label="Prévia do vídeo">
+      <div class="modal-header">
+        <div>
+          <h4>Prévia do vídeo</h4>
+          <p id="videoModalItemText" class="video-modal-item-text"></p>
+        </div>
+        <button id="btnCloseVideoModal" class="btn-icon" type="button" aria-label="Fechar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>
+      </div>
+      <div class="modal-body video-modal-body">
+        <video id="videoModalPlayer" controls autoplay playsinline></video>
+        <p id="videoModalError" class="video-modal-error" hidden>Não foi possível carregar este vídeo.</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Visualizador e download de mídia (Conversas) -->
+  <div id="modalImagePreview" class="modal-overlay image-modal-overlay">
+    <div class="modal-content image-modal-content" role="dialog" aria-modal="true" aria-label="Imagem da conversa" data-media-kind="image">
+      <header class="media-viewer-header">
+        <div class="media-viewer-heading">
+          <span class="media-viewer-type-icon" aria-hidden="true">
+            <svg data-media-icon="image" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"></rect><circle cx="8.5" cy="8.5" r="1.5"></circle><path d="m21 15-5-5L5 21"></path></svg>
+            <svg data-media-icon="audio" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2"></path><path d="M12 19v3"></path></svg>
+            <svg data-media-icon="video" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="14" height="14" rx="2"></rect><path d="m17 10 4-2v8l-4-2"></path><path d="m9 9 4 3-4 3z"></path></svg>
+          </span>
+          <div>
+            <h3 id="mediaModalTitle">Imagem da conversa</h3>
+            <p>Pré-visualização e download</p>
+          </div>
+        </div>
+        <button id="btnCloseImageModal" class="btn-icon image-modal-close" type="button" aria-label="Fechar visualizador" title="Fechar (Esc)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>
+      </header>
+      <div class="media-viewer-stage">
+        <img id="imageModalImg" class="image-modal-img" alt="Imagem da conversa">
+        <p id="imageModalError" class="media-viewer-error" hidden>Não foi possível carregar esta imagem.</p>
+        <div id="audioModalWrap" class="audio-modal-wrap" hidden>
+          <div class="audio-modal-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2"></path><path d="M12 19v3"></path></svg></div>
+          <div class="conv-audio-player media-modal-audio-player" data-audio-uid="aud_modal">
+            <button class="conv-audio-btn" data-uid="aud_modal" type="button" title="Reproduzir" aria-label="Reproduzir áudio"><svg viewBox="0 0 16 16" fill="currentColor"><polygon points="3,2 14,8 3,14"></polygon></svg></button>
+            <div class="conv-audio-progress-wrap">
+              <input type="range" class="conv-audio-bar" data-uid="aud_modal" min="0" max="100" step="0.1" value="0" aria-label="Progresso do áudio">
+              <span class="conv-audio-time" data-uid="aud_modal">0:00</span>
+            </div>
+            <audio id="audioModalPlayer" class="audio-modal-player" data-uid="aud_modal" preload="auto" hidden></audio>
+          </div>
+        </div>
+        <div id="conversationVideoModalWrap" class="conversation-video-modal-wrap" hidden>
+          <video id="conversationVideoModalPlayer" class="conversation-video-modal-player" controls preload="metadata" playsinline></video>
+          <p id="conversationVideoModalError" class="media-viewer-error" hidden>Não foi possível carregar este vídeo.</p>
+        </div>
+      </div>
+      <footer class="media-modal-actions">
+        <span id="mediaModalFeedback" class="media-modal-feedback" role="status" aria-live="polite"></span>
+        <button id="btnDownloadMediaModal" class="btn btn-primary media-modal-download" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg><span id="mediaModalDownloadLabel">Baixar imagem</span></button>
+      </footer>
+    </div>
+  </div>
+
+  <!-- Overlay bloqueante de sincronização inicial: cobre a tela até o boot
+       terminar e todas as contas conectadas concluírem a carga inicial.
+       Nasce visível (primeiro paint) e sai com fade via classe is-hidden. -->
+  <div id="syncOverlay" class="sync-overlay" role="alertdialog" aria-modal="true" aria-busy="true" aria-label="Carregando informações do WhatsApp">
+    <div class="sync-overlay-card">
+      <img class="sync-overlay-logo" src="../../assets/app-icon-256.png" alt="" aria-hidden="true">
+      <p class="sync-overlay-text">Carregando informações do WhatsApp...</p>
+      <div class="sync-overlay-bar" aria-hidden="true"><span></span></div>
+    </div>
+  </div>
+
+  <!-- Modal -->
+  <div id="modalAddAccount" class="modal-overlay">
+    <div class="modal-content">
+      <div class="modal-header">
+        <div>
+          <h4>Novo Perfil de WhatsApp</h4>
+          <p>Crie uma sessão isolada para este número.</p>
+        </div>
+        <button id="btnCloseModal" class="btn-icon" type="button" aria-label="Fechar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>
+      </div>
+      <div class="modal-body">
+        <label class="field-label" for="newAccountName">Nome / Identificação</label>
+        <input id="newAccountName" class="input" type="text" placeholder="Ex: Suporte 01, Vendas PB..." autofocus>
+      </div>
+      <div class="modal-footer">
+        <button id="btnCancelModal" class="btn btn-ghost" type="button">Cancelar</button>
+        <button id="btnConfirmAddAccount" class="btn btn-primary" type="button">Criar Perfil</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Pareamento por QR Code — exibe apenas o QR, sem abrir navegador -->
+  <div id="modalQr" class="modal-overlay">
+    <div class="modal-content modal-qr">
+      <div class="modal-header">
+        <div>
+          <h4 id="qrModalTitle">Conectar conta</h4>
+          <p>A sessão roda em segundo plano — escaneie o QR abaixo no WhatsApp (Aparelhos conectados → Conectar aparelho).</p>
+        </div>
+        <button id="btnCloseQr" class="btn-icon" type="button" aria-label="Fechar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>
+      </div>
+      <div class="modal-body qr-modal-body">
+        <div id="qrBox" class="qr-box">
+          <img id="qrImg" class="qr-img" alt="QR Code do WhatsApp" draggable="false" style="display:none;">
+          <div id="qrPlaceholder" class="qr-placeholder">Gerando QR Code…</div>
+        </div>
+        <p id="qrStatus" class="qr-hint">Iniciando sessão em segundo plano…</p>
+      </div>
+      <div class="modal-footer">
+        <button id="btnQrCancel" class="btn btn-ghost" type="button">Cancelar</button>
+        <button id="btnQrDone" class="btn btn-primary" type="button">Fechar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Link de grupos: todos os links de convite já encontrados -->
+  <div id="modalGroupLinks" class="modal-overlay">
+    <div class="modal-content modal-pull-groups">
+      <div class="modal-header">
+        <div>
+          <h4>Link de grupos</h4>
+          <p>Todos os links de convite já encontrados nas varreduras de grupos de Vendas.</p>
+        </div>
+        <button id="btnCloseGroupLinks" class="btn-icon" type="button" aria-label="Fechar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>
+      </div>
+      <div class="modal-body">
+        <input id="groupLinksSearch" class="input" type="text" placeholder="Buscar por nome, link ou grupo de origem...">
+        <div id="groupLinksProgress" class="pull-progress" style="display:none"></div>
+        <div id="groupLinksList" class="pull-results"></div>
+      </div>
+      <div class="modal-footer">
+        <button id="btnRecheckLinks" class="btn btn-ghost" type="button" title="Verificar todos os links e reclassificar pelo acesso real — sem entrar em nenhum grupo">Atualizar links</button>
+        <button id="btnGroupLinksClose" class="btn btn-primary" type="button">Fechar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Enviar grupos: importação em lote de links de convite -->
+  <div id="modalImportLinks" class="modal-overlay">
+    <div class="modal-content modal-pull-groups">
+      <div class="modal-header">
+        <div>
+          <h4>Enviar grupos</h4>
+          <p>Cole os links de convite — um por linha ou texto corrido. Links já existentes e bloqueados são preservados.</p>
+        </div>
+        <button id="btnCloseImportLinks" class="btn-icon" type="button" aria-label="Fechar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>
+      </div>
+      <div class="modal-body">
+        <textarea id="importLinksText" class="input import-links-area" rows="12" spellcheck="false" placeholder="https://chat.whatsapp.com/CODIGO1&#10;https://chat.whatsapp.com/CODIGO2&#10;..."></textarea>
+        <p id="importLinksCount" class="pull-progress"></p>
+        <p id="importLinksResult" class="pull-progress"></p>
+      </div>
+      <div class="modal-footer">
+        <button id="btnImportLinksCancel" class="btn btn-ghost" type="button">Cancelar</button>
+        <button id="btnImportLinksGo" class="btn btn-primary" type="button">Importar para Link de grupos</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Entrar em grupos: contas conectadas entram nos links disponíveis -->
+  <div id="modalJoinGroups" class="modal-overlay">
+    <div class="modal-content modal-pull-groups">
+      <div class="modal-header">
+        <div>
+          <h4>Entrar em grupos</h4>
+          <p>As contas conectadas entram automaticamente nos grupos com link disponível.</p>
+        </div>
+        <button id="btnCloseJoinGroups" class="btn-icon" type="button" aria-label="Fechar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>
+      </div>
+      <div class="modal-body">
+        <div class="join-stats">
+          <div class="join-stat">
+            <span id="joinLinksCount" class="join-stat-num">0</span>
+            <span class="join-stat-label">grupo(s) disponível(eis) para entrar</span>
+          </div>
+          <div class="join-stat">
+            <span id="joinAccountsCount" class="join-stat-num">0</span>
+            <span class="join-stat-label">conta(s) que vão entrar</span>
+          </div>
+        </div>
+        <div class="join-toolbar">
+          <button id="btnJoinShuffle" class="btn btn-ghost btn-sm" type="button" title="Embaralha e redistribui os grupos entre as contas selecionadas — cada grupo fica com uma única conta">Aleatorizar os grupos</button>
+          <span id="joinPlanHint" class="join-plan-hint"></span>
+        </div>
+        <div id="joinPlanBlock" class="join-plan-block" style="display:none">
+          <div class="join-plan-head">
+            <h5>Distribuição dos grupos</h5>
+            <span id="joinPlanSummary" class="join-plan-summary"></span>
+          </div>
+          <div id="joinPlanList" class="join-plan-list"></div>
+        </div>
+        <div id="joinAccountsBlock" class="pull-accounts-block">
+          <h5>Contas conectadas que vão entrar nos grupos</h5>
+          <div id="joinAccountsList" class="pull-accounts-list"></div>
+          <p id="joinPrincipalNote" class="join-note" style="display:none">A conta Principal não participa da entrada em grupos.</p>
+        </div>
+        <div id="joinProgressBox" class="pull-progress" style="display:none"></div>
+        <div id="joinResults" class="pull-results" style="display:none"></div>
+      </div>
+      <div class="modal-footer">
+        <button id="btnJoinRun" class="btn btn-primary" type="button">Entrar nos grupos</button>
+        <button id="btnJoinGroupsClose" class="btn btn-ghost" type="button">Fechar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Enviar contato: cartão nativo (vCard) para a conversa aberta -->
+  <div id="modalSendContact" class="modal-overlay">
+    <div class="modal-content">
+      <div class="modal-header">
+        <div>
+          <h4>Enviar contato</h4>
+          <p>O contato será enviado como cartão nativo do WhatsApp na conversa aberta.</p>
+        </div>
+        <button id="btnCloseSendContact" class="btn-icon" type="button" aria-label="Fechar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>
+      </div>
+      <div class="modal-body">
+        <label class="field-label" for="sendContactPickSearch">Escolher contato existente</label>
+        <div class="send-contact-panel" id="sendContactPicker">
+          <div class="send-contact-search">
+            <input id="sendContactPickSearch" class="input" type="text" placeholder="Buscar por nome ou número…" autocomplete="off">
+          </div>
+          <div id="sendContactPickList" class="send-contact-list" role="listbox"></div>
+        </div>
+        <p id="sendContactError" class="conv-error-text" style="display:none"></p>
+      </div>
+      <div class="modal-footer">
+        <button id="btnSendContactConfirm" class="btn btn-primary" type="button" disabled>Enviar contato</button>
+        <button id="btnSendContactCancel" class="btn btn-ghost" type="button">Cancelar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Apagar conversa: exige digitar "apagar" para confirmar -->
+  <div id="modalDeleteConversation" class="modal-overlay">
+    <div class="modal-content">
+      <div class="modal-header">
+        <div>
+          <h4>Apagar conversa</h4>
+          <p>A conversa, todas as mensagens e as mídias locais dela serão apagadas permanentemente.</p>
+        </div>
+        <button id="btnCloseDeleteConversation" class="btn-icon" type="button" aria-label="Fechar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>
+      </div>
+      <div class="modal-body">
+        <p class="delete-warning">Esta ação não pode ser desfeita. Todo o histórico local de <strong id="deleteConversationName">-</strong> será removido do painel e do armazenamento deste ambiente.</p>
+        <label class="delete-confirm-label" for="deleteConversationInput">Digite <strong>apagar</strong> para confirmar:</label>
+        <input id="deleteConversationInput" class="input" type="text" autocomplete="off" spellcheck="false" placeholder="apagar">
+        <p id="deleteConversationError" class="conv-error-text" style="display:none"></p>
+      </div>
+      <div class="modal-footer">
+        <button id="btnDeleteConversationConfirm" class="btn btn-danger" type="button" disabled>Confirmar</button>
+        <button id="btnDeleteConversationCancel" class="btn btn-ghost" type="button">Cancelar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Puxar grupos: varredura de links de convite -->
+  <div id="modalPullGroups" class="modal-overlay">
+    <div class="modal-content modal-pull-groups">
+      <div class="modal-header">
+        <div>
+          <h4>Puxar grupos</h4>
+          <p>Varre os grupos da(s) conta(s) em busca de links de convite — os links são apenas consultados, sem entrar em nenhum grupo.</p>
+        </div>
+        <button id="btnClosePullGroups" class="btn-icon" type="button" aria-label="Fechar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>
+      </div>
+      <div class="modal-body">
+        <div class="pull-src">
+          <div id="pullTempBanner" class="pull-temp-banner" style="display:none;">
+            <strong>Varredura por conta avulsa</strong>
+            <span>A conta conectada pelo QR está sendo lida grupo a grupo para encontrar links de convite — ao concluir, ela é desconectada automaticamente.</span>
+          </div>
+          <p class="field-label pull-fixed-label">Contas de Vendas para varrer</p>
+          <div id="pullAccountList" class="pull-account-list"></div>
+          <div class="pull-src-actions">
+            <button id="btnPullSelected" class="btn btn-primary" type="button">Varrer contas selecionadas</button>
+            <button id="btnPullTemp" class="btn btn-ghost" type="button" title="Conecta uma sessão de varredura via QR, extrai os links e desconecta automaticamente ao final — sem sair dos grupos e sem deixar conta residual">Puxar apenas grupos de WhatsApp</button>
+          </div>
+          <div id="pullQrBox" class="qr-box" style="display:none;">
+            <img id="pullQrImg" class="qr-img" alt="QR Code do WhatsApp" draggable="false" style="display:none;">
+            <div id="pullQrPlaceholder" class="qr-placeholder">Gerando QR Code…</div>
+            <p class="qr-hint">Escaneie este QR Code no WhatsApp do número temporário (Aparelhos conectados → Conectar aparelho). Nenhum navegador é aberto.</p>
+          </div>
+          <p id="pullProgress" class="pull-progress"></p>
+        </div>
+        <div id="pullResults" class="pull-results" style="display:none;"></div>
+      </div>
+      <div class="modal-footer">
+        <button id="btnPullClose2" class="btn btn-primary" type="button">Fechar</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="joinGroupsPlan.js"></script>
+  <script src="routineMetrics.js"></script>
+  <script src="contactUtils.js"></script>
+  <script src="conversationUtils.js"></script>
+  <script src="emojiData.js"></script>
+  <script src="mediaQuality.js"></script>
+  <script src="renderer.js"></script>
+</body>
+</html>
