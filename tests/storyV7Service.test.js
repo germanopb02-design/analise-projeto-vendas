@@ -373,3 +373,190 @@ test('publicações simultâneas na mesma conta são serializadas', async () => 
   release();
   await p1;
 });
+
+// ===== dryRun: pré-voo que monta o payload exato SEM enviar =====
+
+test('dryRun NÃO chama sendMessage e grava payload completo na operação', async () => {
+  const s = makeService();
+  const sock = fakeSock({
+    participantsByGroup: {
+      '120363000000000001@g.us': [
+        { phoneNumber: '5511111111111@s.whatsapp.net', id: '1@lid' },
+        { id: '2222222222222@s.whatsapp.net' }
+      ]
+    }
+  });
+  s.sock = sock;
+  s.status = 'Conectado';
+
+  const count = await s.publishStoryForGroup({
+    groupJids: ['120363000000000001@g.us'],
+    groupName: 'Grupo Teste',
+    text: 'Legenda dry-run',
+    operationId: 'acc_test:camp:dryrun',
+    dryRun: true
+  });
+
+  assert.strictEqual(count, 3, 'retorna tamanho da audiência calculada');
+  assert.strictEqual(sock.lastCall, undefined, 'sendMessage NUNCA foi chamado');
+  assert.strictEqual(s.sendMessageCalls, 0, 'contador de transmissões permanece zero');
+  assert.strictEqual(s.lastStoryResult.state, 'dry_run');
+  assert.strictEqual(s.lastStoryResult.stage, 'preflight');
+  const p = s.lastStoryResult.payload;
+  assert.strictEqual(p.destination, 'status@broadcast');
+  assert.deepStrictEqual(p.statusMentions, ['120363000000000001@g.us']);
+  assert.strictEqual(p.statusJidListCount, 3);
+  assert.deepStrictEqual([...p.statusJidList].sort(), [
+    '111222333@s.whatsapp.net', '5511111111111@s.whatsapp.net', '2222222222222@s.whatsapp.net'
+  ].sort());
+  assert.strictEqual(p.statusSetting, s.statusSetting);
+  // Operação persistida com stage dry_run — não é 'completed' nem 'status_sending'.
+  const op = s._opLoad(s.lastStoryResult.operationId);
+  assert.strictEqual(op.stage, 'dry_run');
+  assert.deepStrictEqual(op.payload.statusMentions, ['120363000000000001@g.us']);
+});
+
+test('dryRun respeita strictAudience: audiência incompleta bloqueia antes do payload', async () => {
+  const s = makeService();
+  const sock = fakeSock({ participantsByGroup: {} }); // nenhum grupo resolve
+  s.sock = sock;
+  s.status = 'Conectado';
+
+  await assert.rejects(
+    s.publishStoryForGroup({
+      groupJids: ['120363000000000001@g.us'],
+      text: 'x',
+      operationId: 'acc_test:camp:dryrun2',
+      strictAudience: true,
+      dryRun: true
+    }),
+    /Audiência não resolvida|AUDIENCE/
+  );
+  assert.strictEqual(sock.lastCall, undefined);
+  assert.strictEqual(s.sendMessageCalls, 0);
+  assert.notStrictEqual(s.lastStoryResult && s.lastStoryResult.state, 'dry_run');
+});
+
+test('dryRun com >5 grupos rejeita ANTES de montar payload', async () => {
+  const s = makeService();
+  const sock = fakeSock({});
+  s.sock = sock;
+  s.status = 'Conectado';
+  const six = Array.from({ length: 6 }, (_, i) => `1203630000000009${i}@g.us`);
+  await assert.rejects(
+    s.publishStoryForGroup({ groupJids: six, text: 'x', dryRun: true }),
+    /limitada a 5|TOO_MANY/
+  );
+  assert.strictEqual(sock.lastCall, undefined);
+  assert.strictEqual(s.sendMessageCalls, 0);
+});
+
+test('sendMessageCalls incrementa somente na transmissão real (prova do contador)', async () => {
+  const s = makeService();
+  s.sock = fakeSock({
+    participantsByGroup: { '120363000000000001@g.us': [{ id: '555@lid' }] }
+  });
+  s.status = 'Conectado';
+  assert.strictEqual(s.sendMessageCalls, 0);
+  await s.publishStoryForGroup({ groupJids: ['120363000000000001@g.us'], text: 'real' });
+  assert.strictEqual(s.sendMessageCalls, 1, 'publicação real conta 1 tentativa de envio');
+  // dryRun DEPOIS de uma real: contador não se move.
+  await s.publishStoryForGroup({
+    groupJids: ['120363000000000001@g.us'], text: 'dry',
+    operationId: 'acc_test:dry:counter', dryRun: true
+  });
+  assert.strictEqual(s.sendMessageCalls, 1, 'dryRun não incrementa o contador');
+});
+
+test('dryRun NUNCA retoma op real pendente nem herda stage completed', async () => {
+  const s = makeService();
+  const sock = fakeSock({
+    participantsByGroup: { '120363000000000001@g.us': [{ id: '555@lid' }] },
+    sendResult: async () => {
+      const err = new Error('notice failed');
+      err.statusPublished = true;
+      err.statusKey = { remoteJid: 'status@broadcast', fromMe: true, id: 'STATUS_REAL_1' };
+      err.outcomes = [{ target: '120363000000000001@g.us', noticeId: null, ok: false, uncertain: false, error: 'x' }];
+      throw err;
+    }
+  });
+  sock.resendStatusMentionNotices = async () => { sock.resendCalls = (sock.resendCalls || 0) + 1; return []; };
+  s.sock = sock;
+  s.status = 'Conectado';
+  const params = { groupJids: ['120363000000000001@g.us'], text: 'real', operationId: 'acc_test:simseed' };
+  await assert.rejects(s.publishStoryForGroup(params), /notice failed/);
+  assert.strictEqual(s.lastStoryResult.state, 'notices_failed');
+  // MESMA semente + dryRun: antes do patch isso caía em
+  // _resumeStoryNotices e enviava notices REAIS durante a "simulação".
+  const callsBefore = s.sendMessageCalls;
+  await s.publishStoryForGroup({ ...params, dryRun: true });
+  assert.strictEqual(s.sendMessageCalls, callsBefore, 'dryRun não envia nada');
+  assert.strictEqual(sock.resendCalls || 0, 0, 'dryRun não retoma notices reais');
+  assert.strictEqual(s.lastStoryResult.state, 'dry_run', 'dryRun reporta dry_run — nunca completed/retomada');
+  // A operação real permanece intacta (stage notices_failed + statusId).
+  const opsFile = path.join(process.env.WHATSAPP_MULTI_DATA_DIR, 'story-ops.json');
+  const allOps = JSON.parse(fs.readFileSync(opsFile, 'utf8'));
+  const realOpId = Object.keys(allOps).find(k => !k.endsWith(':dryrun'));
+  assert.ok(realOpId, 'operação real preservada em story-ops.json');
+  assert.strictEqual(allOps[realOpId].stage, 'notices_failed');
+  assert.strictEqual(allOps[realOpId].statusId, 'STATUS_REAL_1');
+});
+
+test('dryRun após publicação completed NÃO herda o resultado real', async () => {
+  const s = makeService();
+  s.sock = fakeSock({
+    participantsByGroup: { '120363000000000001@g.us': [{ id: '555@lid' }] }
+  });
+  s.status = 'Conectado';
+  const params = { groupJids: ['120363000000000001@g.us'], text: 'real', operationId: 'acc_test:simseed2' };
+  await s.publishStoryForGroup(params);
+  assert.strictEqual(s.lastStoryResult.state, 'published');
+  const callsBefore = s.sendMessageCalls;
+  await s.publishStoryForGroup({ ...params, dryRun: true });
+  assert.strictEqual(s.sendMessageCalls, callsBefore);
+  // Sem o sufixo ':dryrun' no opId, a MESMA semente devolveria
+  // state 'completed' (retomada idempotente) — o dispatcher contaria
+  // isso como publicação nova. Agora reporta dry_run honestamente.
+  assert.strictEqual(s.lastStoryResult.state, 'dry_run');
+  assert.strictEqual(s.lastStoryResult.resumed, undefined);
+});
+
+test('imagePath inexistente falha ANTES do sendMessage — nenhuma transmissão', async () => {
+  const s = makeService();
+  s.sock = fakeSock({
+    participantsByGroup: {
+      '120363000000000001@g.us': [{ id: '5511111111111@s.whatsapp.net' }]
+    }
+  });
+  s.status = 'Conectado';
+  const ghost = path.join(os.tmpdir(), 'nao-existe-storyv7.jpg');
+  try { fs.rmSync(ghost, { force: true }); } catch (e) {}
+  await assert.rejects(
+    s.publishStoryForGroup({ groupJids: ['120363000000000001@g.us'], imagePath: ghost, text: 'x' })
+  );
+  assert.strictEqual(s.sock.lastCall, undefined, 'sendMessage jamais pode ser chamado com mídia ilegível');
+  assert.strictEqual(s.lastStoryResult.state, 'failed');
+});
+
+test('receipt de ID não vigiado é ignorado — nunca contamina métricas de outra op', async () => {
+  const s = makeService();
+  s.msgDelivery = {};
+  s._deliveryUsers = {};
+  s._deliveryWatch = new Set(['WATCHED_ID']);
+  s._opReceiptIndex = new Map();
+  s._opReceiptDirty = new Set();
+  s._opReceiptFlushTimer = null;
+  // Receipt de uma mensagem qualquer (grupo, DM, status antigo) — o id
+  // não está em _deliveryWatch, logo não pode virar prova de entrega.
+  s._onMessageReceiptUpdate([{
+    key: { remoteJid: '120363000000000001@g.us', id: 'FOREIGN_ID', fromMe: true },
+    receipt: { userJid: '5511999999999@s.whatsapp.net', receiptTimestamp: 1700000000 }
+  }]);
+  assert.strictEqual(s.msgDelivery['FOREIGN_ID'], undefined);
+  // E um receipt do id vigiado É contado — controle positivo.
+  s._onMessageReceiptUpdate([{
+    key: { remoteJid: 'status@broadcast', id: 'WATCHED_ID', fromMe: true },
+    receipt: { userJid: '5511999999999@s.whatsapp.net', receiptTimestamp: 1700000001 }
+  }]);
+  assert.strictEqual(s.msgDelivery['WATCHED_ID'].delivered, 1);
+});

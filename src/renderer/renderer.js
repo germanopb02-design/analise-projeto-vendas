@@ -63,6 +63,12 @@ const quietEnd = document.getElementById('quietEnd');
 const dayCadenceEnabled = document.getElementById('dayCadenceEnabled');
 const dayCadenceHint = document.getElementById('dayCadenceHint');
 const ambientPresenceEnabled = document.getElementById('ambientPresenceEnabled');
+const simulationModeToggle = document.getElementById('simulationMode');
+const simulationModeHint = document.getElementById('simulationModeHint');
+const operationModeCard = document.getElementById('operationModeCard');
+const modeBanner = document.getElementById('modeBanner');
+const modeBannerTitle = document.getElementById('modeBannerTitle');
+const modeBannerText = document.getElementById('modeBannerText');
 const quietStatusHint = document.getElementById('quietStatusHint');
 const charDelayPreview = document.getElementById('charDelayPreview');
 const spamIntervalSub = document.getElementById('spamIntervalSub');
@@ -340,10 +346,36 @@ function restoreRoutinesForContext(context = appContext) {
   applyWarmupState(warmupUiState);
 }
 
+// Modo de operação visível: o cartão de configuração e a faixa global
+// nunca deixam simulação parecer produção — e vice-versa.
+function refreshOperationModeUI() {
+  const sim = !!(simulationModeToggle && simulationModeToggle.checked);
+  if (simulationModeHint) {
+    simulationModeHint.textContent = sim
+      ? 'LIGADO = SIMULAÇÃO: nada é transmitido — filas, aquecimento e Stories rodam em dry-run.'
+      : 'DESLIGADO = PRODUÇÃO: envios reais autorizados — mensagens, Stories e notices saem de verdade.';
+  }
+  if (operationModeCard) operationModeCard.classList.toggle('is-simulation', sim);
+  if (modeBanner) {
+    modeBanner.hidden = false;
+    modeBanner.classList.toggle('mode-production', !sim);
+    if (modeBannerTitle) modeBannerTitle.textContent = sim ? 'MODO SIMULAÇÃO' : 'MODO PRODUÇÃO';
+    if (modeBannerText) {
+      modeBannerText.textContent = sim
+        ? 'Nenhum envio, Story ou notice será transmitido — apenas resoluções dry-run. Desligue em Configurações → Modo de Operação para publicar de verdade.'
+        : 'Envios reais autorizados: mensagens, Stories e notices de menção serão transmitidos quando as rotinas rodarem.';
+    }
+  }
+}
+
 function updateQueueMetric() {
   const sent = Math.max(0, Number(dispatcherState.sent) || 0);
   const total = Math.max(0, Number(dispatcherState.total) || 0);
-  statQueue.textContent = total > 0 ? `${sent}/${total}` : '0/0';
+  const sim = Math.max(0, Number(dispatcherState.simulated) || 0);
+  // Simulação é explícita no contador: "0/4 · 4 sim." nunca se
+  // confunde com "4/4" de publicações reais.
+  const suffix = dispatcherState.simulationMode ? (sim > 0 ? ` · ${sim} sim.` : ' · simulação') : '';
+  statQueue.textContent = `${total > 0 ? `${sent}/${total}` : '0/0'}${suffix}`;
 }
 
 function updateSummary() {
@@ -2160,7 +2192,10 @@ function storyMentionGroupEntries() {
   const anyConnected = (baileysStatus.accounts || []).some(a => a.status === 'Conectado' && a.eligible !== false);
   if (anyConnected && baileysGroups.length) {
     return baileysGroups
-      .map(g => ({ jid: g.jid, name: g.name || g.jid, owner: baileysGroupOwners.get(g.jid) || null }))
+      .map(g => {
+        const ownerList = baileysGroupOwners.get(g.jid);
+        return { jid: g.jid, name: g.name || g.jid, owner: Array.isArray(ownerList) && ownerList.length ? ownerList.join(', ') : null };
+      })
       .sort((a, b) => String(a.name).localeCompare(String(b.name), 'pt-BR'));
   }
   return Object.entries(groupConfigs || {})
@@ -2379,18 +2414,29 @@ function renderStoryBaileys() {
 let baileysGroupsLoading = false;
 let baileysGroupsLastFetchAt = 0;
 let baileysGroupOwners = new Map();
-async function refreshBaileysGroups() {
+// Conjunto de contas conectadas que originou a última busca — quando uma
+// conta NOVA conecta (ex.: DIV3 depois da DIV2), a lista unida está
+// incompleta e precisa de refresh imediato, não do throttle de 30s.
+let baileysGroupsConnKey = '';
+function baileysConnectedKey() {
+  return (baileysStatus.accounts || [])
+    .filter(a => a.status === 'Conectado' && a.eligible !== false)
+    .map(a => a.accountId).sort().join(',');
+}
+async function refreshBaileysGroups(force = false) {
   // Multi-sessão: busca os grupos de CADA conta pareada e une por JID —
   // a menção nativa usa os grupos reais da sessão de cada conta no envio.
   // Throttle duplo: sem chamada simultânea e no máximo 1 refresh a cada
   // 30s — o backend já deduplica/backoffa, mas a UI não pode martelar
   // o IPC em loop quando a sync está limitada (rate-overlimit).
+  // force=true ignora o throttle (uso: conjunto de contas conectadas mudou).
   const now = Date.now();
-  if (baileysGroupsLoading || now - baileysGroupsLastFetchAt < 30000) return;
+  if (baileysGroupsLoading || (!force && now - baileysGroupsLastFetchAt < 30000)) return;
   const connected = (baileysStatus.accounts || []).filter(a => a.status === 'Conectado' && a.eligible !== false);
   if (!connected.length) return;
   baileysGroupsLoading = true;
   baileysGroupsLastFetchAt = now;
+  baileysGroupsConnKey = baileysConnectedKey();
   try {
     const results = await Promise.all(connected.map(a =>
       window.api.storyBaileysGroups(a.accountId).catch(() => null)
@@ -2404,9 +2450,15 @@ async function refreshBaileysGroups() {
         for (const g of r.groups) {
           if (g && g.jid) {
             if (!byJid.has(g.jid)) byJid.set(g.jid, g);
-            // Um grupo pertence à conta cuja sessão o listou — a menção
-            // só funciona na conta dona (groupMetadata é por sessão).
-            if (acc && !owners.has(g.jid)) owners.set(g.jid, acc.accountName || acc.accountId);
+            // Um grupo pode pertencer a VÁRIAS contas — a menção funciona
+            // em cada sessão dona (groupMetadata é por sessão). Guardamos
+            // TODOS os donos para a UI não sugerir que só uma conta o usa.
+            if (acc) {
+              const name = acc.accountName || acc.accountId;
+              const list = owners.get(g.jid) || [];
+              if (!list.includes(name)) list.push(name);
+              owners.set(g.jid, list);
+            }
           }
         }
       }
@@ -2429,6 +2481,13 @@ function renderStoryGroupsPicker() {
     loadStoryBaileysStatus();
   }
   refreshStoryBlocked();
+  // Conjunto de contas conectadas mudou desde a última busca (ex.: uma
+  // conta conectou depois das outras) → a união de grupos está velha.
+  // Força o refresh ignorando o throttle de 30s.
+  const connKey = baileysConnectedKey();
+  if (connKey && connKey !== baileysGroupsConnKey) {
+    refreshBaileysGroups(true);
+  }
   if ((baileysStatus.accounts || []).some(a => a.status === 'Conectado' && a.eligible !== false) && !baileysGroups.length) {
     refreshBaileysGroups();
   }
@@ -3996,7 +4055,9 @@ function collectSettings() {
     storyMentionGroups,
     consoleMinimized,
     theme: currentTheme,
-    simulationMode: !!(currentConfig && currentConfig.settings && currentConfig.settings.simulationMode)
+    // Modo de operação vem do toggle visível — nunca mais de um valor
+    // oculto no config que ninguém conseguia ver nem desligar.
+    simulationMode: !!(simulationModeToggle && simulationModeToggle.checked)
   };
 }
 
@@ -4085,6 +4146,11 @@ function scheduleSettingsSave() {
 
 settingsForm.addEventListener('input', scheduleSettingsSave);
 settingsForm.addEventListener('change', scheduleSettingsSave);
+// O modo de operação reflete na hora — banner e cartão não esperam o
+// debounce de persistência para deixar claro o que está ativo.
+if (simulationModeToggle) {
+  simulationModeToggle.addEventListener('change', refreshOperationModeUI);
+}
 
 function randomBetween(min, max) {
   return Math.floor(Math.random() * (max - min + 1)) + min;
@@ -4154,6 +4220,8 @@ function loadSettings(settings) {
   if (quietEnd) quietEnd.value = settings.quietEnd || '06:00';
   if (dayCadenceEnabled) dayCadenceEnabled.checked = settings.dayCadenceEnabled !== false;
   if (ambientPresenceEnabled) ambientPresenceEnabled.checked = settings.ambientPresenceEnabled !== false;
+  if (simulationModeToggle) simulationModeToggle.checked = !!settings.simulationMode;
+  refreshOperationModeUI();
   campaignTargets = ['groups', 'stories'].includes(settings.campaignTargets) ? settings.campaignTargets : 'groups';
   salesMsgPick = salesMsgPickNormalize(settings.salesMsgPick);
   salesMsgFilter = 'auto';

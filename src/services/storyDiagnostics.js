@@ -138,6 +138,8 @@ async function runAccountDiagnostic(accountId, deps = {}) {
     state: blConn,
     detail: blStatus ? (blStatus.error || blStatus.status || '') : 'módulo indisponível',
     groupsCount: blStatus && blStatus.groupsCount != null ? blStatus.groupsCount : null,
+    baileysVersion: blStatus && blStatus.baileysVersion ? blStatus.baileysVersion : null,
+    patches: blStatus && blStatus.patches ? blStatus.patches : null,
     lastStoryResult: blStatus && blStatus.lastStoryResult ? blStatus.lastStoryResult : null
   };
 

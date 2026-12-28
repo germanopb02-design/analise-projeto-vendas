@@ -155,7 +155,8 @@ test('pausar, retomar e parar publicam o estado usado pelos botões', () => {
   dispatcher.stop();
   assert.deepEqual(states.at(-1), {
     isRunning: false, isPaused: false, sent: 1, total: 3,
-    startedAt: 0, nextDispatchAt: 0, estimatedCompletionAt: 0, staggeredAccounts: [], paceNote: ''
+    startedAt: 0, nextDispatchAt: 0, estimatedCompletionAt: 0, staggeredAccounts: [], paceNote: '',
+    simulationMode: false, simulated: 0
   });
 });
 
@@ -422,4 +423,95 @@ test('progresso da fila expõe contas em retomada escalonada', () => {
   } finally {
     resumeStagger._resetForTests();
   }
+});
+
+function storySimFixture(overrides = {}) {
+  const calls = [];
+  const perAccount = {};
+  const svc = {
+    getStatus: (accountId) => accountId
+      ? (perAccount[accountId] || { lastStoryResult: null })
+      : { available: true, accounts: [{ accountId: 'acc_story1', accountName: 'Story 1', status: 'Conectado' }] },
+    fetchGroups: async () => [{ jid: 'g1@g.us', name: 'Grupo 1' }],
+    publishStoryForGroup: async (accountId, params) => {
+      calls.push({ accountId, params });
+      perAccount[accountId] = {
+        lastStoryResult: params.dryRun === true
+          ? { state: 'dry_run', audience: 12, payload: { statusSetting: 'contacts' } }
+          : { state: 'published', audience: 12 }
+      };
+      return 12;
+    }
+  };
+  const config = {
+    activeContext: 'vendas',
+    accounts: [{ id: 'acc_story1', name: 'Story 1', enabled: true, context: 'vendas' }],
+    contexts: { vendas: { salesItems: [{ id: 'it_story', category: 'story', text: 'Oi', photos: [] }] } },
+    settings: {
+      simulationMode: true, campaignTargets: 'stories', storyMentionGroups: ['g1@g.us'],
+      salesMsgPick: { story: 'all' }, minContactDelay: 1, maxContactDelay: 1,
+      storyNativeStrict: false, ...(overrides.settings || {})
+    }
+  };
+  const logs = [];
+  const states = [];
+  const dispatcher = new Dispatcher(null, () => [], () => {}, () => config,
+    entry => logs.push(entry), null, null, svc, state => states.push(state));
+  return { calls, svc, config, logs, states, dispatcher };
+}
+
+test('Stories em modo simulacao roda dryRun e nunca publica de verdade', async () => {
+  const { calls, logs, dispatcher } = storySimFixture();
+  dispatcher.isRunning = true;
+  try {
+    const res = await dispatcher.publishStoriesViaBaileys(dispatcher.getConfig().settings);
+    assert.equal(res, true);
+    assert.equal(calls.length, 1, 'uma publicacao por conta x campanha');
+    assert.equal(calls[0].params.dryRun, true, 'transporte deve ser dry-run');
+    // Semente própria de simulação: o registro dry_run nunca colide
+    // com a operação real da mesma peça em story-ops.json.
+    assert.equal(calls[0].params.operationId, 'acc_story1:it_story:sim');
+    // dry_run NUNCA conta como publicação: vai para runSimCount.
+    assert.equal(dispatcher.runSentCount, 0, 'simulação não pode inflar publicados');
+    assert.equal(dispatcher.runSimCount, 1, 'resolução dry-run conta no contador de simulação');
+    assert.equal(dispatcher.runProcessedCount, 1);
+    assert.ok(logs.some(e => /MODO SIMULA/.test(e.message)));
+    assert.ok(logs.some(e => /\[SIMULA\S*\].*SERIA publicado/.test(e.message)));
+    assert.equal(logs.some(e => /publicado por \[Story 1\] mencionando/.test(e.message) && !/SIMULA/.test(e.message)), false,
+      'log de sucesso real nao pode aparecer em simulacao');
+    // Resumo final declara explicitamente que nada foi publicado.
+    assert.ok(logs.some(e => /Modo Stories via Baileys concluído: \[SIMULA/.test(e.message) && /0 publica/.test(e.message)),
+      'resumo final precisa declarar 0 publicações reais em simulação');
+    // Diagnóstico por operação marca VISUALIZAÇÃO pendente e nunca
+    // declara reconhecimento.
+    assert.ok(logs.some(e => /DIAGNÓSTICO Story/.test(e.message) && /VISUALIZAÇÃO: PENDENTE/.test(e.message)));
+  } finally {
+    dispatcher.isRunning = false;
+  }
+});
+
+test('Stories em producao chama publishStoryForGroup sem dryRun', async () => {
+  const { calls, logs, dispatcher } = storySimFixture({ settings: { simulationMode: false } });
+  dispatcher.isRunning = true;
+  try {
+    await dispatcher.publishStoriesViaBaileys(dispatcher.getConfig().settings);
+    assert.equal(calls.length, 1);
+    assert.notEqual(calls[0].params.dryRun, true, 'producao nao pode ligar dryRun');
+    assert.ok(logs.some(e => /publicado por \[Story 1\] mencionando/.test(e.message)));
+  } finally {
+    dispatcher.isRunning = false;
+  }
+});
+
+test('Pausar congela a publicacao de Stories ate retomar', async () => {
+  const { calls, dispatcher } = storySimFixture();
+  dispatcher.isRunning = true;
+  dispatcher.isPaused = true;
+  const done = dispatcher.publishStoriesViaBaileys(dispatcher.getConfig().settings);
+  await new Promise(resolve => setTimeout(resolve, 1500));
+  assert.equal(calls.length, 0, 'nenhuma publicacao enquanto pausado');
+  dispatcher.isPaused = false;
+  await done;
+  assert.equal(calls.length, 1, 'retomada libera a publicacao simulada');
+  dispatcher.isRunning = false;
 });

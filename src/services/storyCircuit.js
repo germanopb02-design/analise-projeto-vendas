@@ -202,7 +202,10 @@ function recordFailure(state, accountId, channel, failure = {}) {
     channel: String(channel || ''),
     kind: failure.kind || KINDS.UNKNOWN_ERROR,
     stage: failure.stage ? String(failure.stage).slice(0, 60) : null,
-    message: String(failure.message || failure.summary || '').slice(0, 300)
+    message: String(failure.message || failure.summary || '').slice(0, 300),
+    // Diagnóstico forense por sub-etapa (url, drawer, seletores, ms) —
+    // persistido para auditoria pós-falha sem depender do log volátil.
+    ...(failure.diag && typeof failure.diag === 'object' ? { diag: failure.diag } : {})
   };
   if (!Array.isArray(e.errors)) e.errors = [];
   e.errors.push(rec);

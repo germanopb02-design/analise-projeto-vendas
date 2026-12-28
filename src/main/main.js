@@ -1,4 +1,19 @@
+// Instrumentação temporária de ciclo de vida (diagnóstico de encerramento).
+const _lifeFs = require('fs');
+const _lifePath = require('path').join(__dirname, '..', '..', 'logs', 'lifecycle.log');
+const _lifeLog = (ev, extra) => {
+  try { _lifeFs.appendFileSync(_lifePath, `${new Date().toISOString()} pid=${process.pid} ppid=${process.ppid} ${ev}${extra ? ' ' + extra : ''}\n`); } catch (e) { /* best-effort */ }
+};
+const _electron = require('electron');
+_lifeLog('main.js:start', `argv=${process.argv.slice(1).join('|')} execPath=${process.execPath} packaged=${_electron.app ? _electron.app.isPackaged : 'n/a'}`);
+process.on('exit', c => _lifeLog('process.exit', `code=${c}`));
+process.on('uncaughtException', e => _lifeLog('uncaughtException', String(e && e.stack || e).slice(0, 500)));
 const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
+app.on('will-quit', () => _lifeLog('app.will-quit'));
+app.on('before-quit', () => _lifeLog('app.before-quit'));
+app.on('window-all-closed', () => _lifeLog('app.window-all-closed'));
+app.on('render-process-gone', (e, d) => _lifeLog('app.render-process-gone', JSON.stringify(d)));
+app.on('child-process-gone', (e, d) => _lifeLog('app.child-process-gone', JSON.stringify(d)));
 const path = require('path');
 const { loadConfig, saveConfig, loadQueue, saveQueue, composerFileFor, DATA_DIR } = require('../services/storage');
 const InstanceManager = require('../services/instanceManager');
@@ -881,11 +896,12 @@ ipcMain.handle('get-story-account-report', (_e, { accountId } = {}) => {
       const badNotices = (o.notices || []).filter(n => !n.ok).length;
       const noticeTxt = o.notices && o.notices.length
         ? ` · notices ${okNotices}ok/${badNotices}falha(s)` : '';
+      const stateTxt = o.state || o.stage || '?';
       timeline.push({
         at: o.updatedAt || o.createdAt,
         kind: 'story-op',
-        label: `op ${o.opId || '?'} · ${o.stage || '?'}`,
-        detail: `status ${o.statusId || '—'} · audiência ${o.audienceCount || 0}${noticeTxt}${o.error ? ` · ${String(o.error).slice(0, 120)}` : ''}`
+        label: `op ${o.opId || '?'} · ${stateTxt}`,
+        detail: `story:${o.storyState || '?'} notice:${o.noticeState || '?'} visual:${o.visualConfirmation || '—'} · status ${o.statusId || '—'} · audiência ${o.audienceCount || 0}${noticeTxt}${o.error ? ` · ${String(o.error).slice(0, 120)}` : ''}`
       });
     }
     for (const b of blockedItems.slice(0, 10)) {
@@ -936,6 +952,13 @@ ipcMain.handle('run-story-diagnostic', async (_e, { accountId } = {}) => {
 ipcMain.handle('probe-story-broadcast', async (_e, { mode } = {}) => {
   try { return await dispatcher.probeStoryBroadcastDiag(mode); }
   catch (e) { return { success: false, error: String(e && e.message || e), results: [] }; }
+});
+// Pré-voo de Stories (SOMENTE LEITURA no canal): resolve grupos por
+// sessão e monta o payload exato (statusMentions/statusJidList) SEM
+// chamar sendMessage — valida audiência/menções antes do envio real.
+ipcMain.handle('story-dry-run', async () => {
+  try { return await dispatcher.publishStoriesViaBaileys(config.settings || {}, { dryRun: true }); }
+  catch (e) { return { success: false, dryRun: true, error: String(e && e.message || e), accounts: [] }; }
 });
 
 // Diagnóstico READ-ONLY do WhatsApp Web (etapa 'updates'): coleta evidência

@@ -5,6 +5,7 @@ const { execFile } = require('child_process');
 const { promisify } = require('util');
 const accountGuard = require('./accountGuard');
 const accountHealth = require('./accountHealth');
+const accountLock = require('./accountLock');
 const forensic = require('./forensicLogger');
 
 const execFileAsync = promisify(execFile);
@@ -119,7 +120,7 @@ Get-CimInstance Win32_Process | ForEach-Object {
       clearTimeout(this.relaunchTimers.get(accountId));
       this.relaunchTimers.delete(accountId);
     }
-    accountHealth.record(accountId, 'relaunch');
+    accountHealth.record(accountId, 'relaunch', reason || 'recuperação de sessão');
     const now = Date.now();
     const attempts = this.relaunchAttempts.get(accountId) || { tries: 0, lastAt: 0 };
     // Decaimento: quem ficou muito tempo estável não herda tentativas velhas.
@@ -312,7 +313,7 @@ Get-CimInstance Win32_Process | ForEach-Object {
       // sessão é recuperada em segundo plano como numa janela fechada.
       page.on('crash', () => {
         this.log(`A página do WhatsApp [${name} · ${id}] travou (crash do renderer) — ação: sessão reciclada e relançada em segundo plano; dados preservados no perfil.`, 'error');
-        accountHealth.record(id, 'crash');
+        accountHealth.record(id, 'crash', 'renderer crash');
         const instance = this.activeInstances.get(id);
         if (!instance || instance.page !== page) return;
         const wasConnected = instance.status === 'Conectado';
@@ -527,11 +528,16 @@ Get-CimInstance Win32_Process | ForEach-Object {
             }
             if (instance.evalHangStreak >= 3 && instance.everConnected) {
               instance.evalHangStreak = 0;
-              accountHealth.record(accountId, 'hang');
+              // Forense de concorrência: qual rotina detinha o lock da
+              // conta quando a página congelou — aponta o evaluate que
+              // provavelmente saturou o renderer (backfill, sync, story).
+              const lockInfo = accountLock.describe(accountId);
+              const lockTxt = lockInfo ? ` lock="${lockInfo.owner || '?'}" há ${Math.round(lockInfo.ageMs / 1000)}s` : ' lock=livre';
+              accountHealth.record(accountId, 'hang', `evaluate sem resposta (pageFrozen)${lockTxt}`);
               if (!instance.hangReloaded && typeof page.reload === 'function') {
                 instance.hangReloaded = true;
                 this.log(`Conta [${name} · ${accountId}] com página congelada (evaluate sem resposta ${instance.evalHangStreak}x seguidas) — recarregando para recuperar — ação: rotinas da conta pausadas até a página responder.`, 'warn');
-                accountHealth.record(accountId, 'reload');
+                accountHealth.record(accountId, 'reload', 'recuperação de página congelada');
                 page.reload({ waitUntil: 'domcontentloaded', timeout: 60000 }).catch(() => {});
               } else {
                 this.log(`Conta [${name} · ${accountId}] segue congelada após reload — relançando a sessão em segundo plano — ação: contexto antigo fechado e conta reciclada; sessão preservada no perfil.`, 'warn');
@@ -608,13 +614,15 @@ Get-CimInstance Win32_Process | ForEach-Object {
             // casos — uma vez por episódio, nunca em loop. Episódio
             // repetido sem reconectar escala para relançamento da sessão.
             if (nextStatus === 'Desconectado') {
-              accountHealth.record(accountId, 'disconnect');
-              instance.disconnectEpisodes = (instance.disconnectEpisodes || 0) + 1;
               const missSecs = instance.authMissSince ? Math.max(1, Math.round((Date.now() - instance.authMissSince) / 1000)) : 0;
+              const dLock = accountLock.describe(accountId);
+              const dLockTxt = dLock ? ` lock="${dLock.owner || '?'}"` : '';
+              accountHealth.record(accountId, 'disconnect', `sem resposta do WhatsApp ~${missSecs}s (${instance.authMisses} misses, everConnected=${!!instance.everConnected}${dLockTxt})`);
+              instance.disconnectEpisodes = (instance.disconnectEpisodes || 0) + 1;
               if (!instance.authReloaded && typeof page.reload === 'function') {
                 instance.authReloaded = true;
                 this.log(`Conta [${name} · ${accountId}] sem resposta do WhatsApp há ~${missSecs}s (tentativa ${instance.disconnectEpisodes}/2) — recarregando a página para tentar recuperar a sessão — ação: se o reload não bastar, a sessão é relançada em segundo plano.`, 'warn');
-                accountHealth.record(accountId, 'reload');
+                accountHealth.record(accountId, 'reload', 'recuperação de desconexão (sem resposta WhatsApp)');
                 page.reload({ waitUntil: 'domcontentloaded', timeout: 60000 }).catch(() => {});
               } else if (instance.disconnectEpisodes >= 2 && instance.everConnected) {
                 instance.disconnectEpisodes = 0;

@@ -1,4 +1,4 @@
-# build.ps1 — Empacota o WhatsApp Vendas com o runtime Electron aceito pelo Windows.
+﻿# build.ps1 — Empacota o WhatsApp Vendas com o runtime Electron aceito pelo Windows.
 # Uso: powershell -ExecutionPolicy Bypass -File build.ps1 [-NoRelaunch] [-NoIcon]
 param([switch]$NoRelaunch, [switch]$WithIcon, [switch]$NoIcon)
 
@@ -126,6 +126,14 @@ try {
     if (-not (Test-Path -LiteralPath (Join-Path $appDir 'package.json'))) { throw "Entrada não encontrada: $appDir\package.json" }
     if (-not (Test-Path -LiteralPath (Join-Path $appDir 'launcher.js'))) { throw "Entrada não encontrada: $appDir\launcher.js" }
 
+    # Re-aplica os patches locais do Baileys a partir de patches/baileys/
+    # (versionados no repo) — um `npm ci` que reinstale o pacote não pode
+    # deixar o build quebrado nem remover as correções em silêncio.
+    $applyScript = Join-Path $root 'scripts\Apply-BaileysPatches.ps1'
+    if (Test-Path -LiteralPath $applyScript) {
+        & $applyScript -Root $root | ForEach-Object { Write-BuildLog $_ 'INFO' }
+    }
+
     # Integridade dos patches locais do Baileys (awaitServerAck,
     # onStatusPublished, statusMentionOutcomeHook) — sem eles a
     # confirmação real de Status/notices não funciona. Um upgrade do
@@ -139,12 +147,27 @@ try {
         'options\.statusMentionOutcomeHook',
         'fullMsg\.statusMentionResults = await sendStatusMentionNotices',
         'resendStatusMentionNotices:',
-        'STATUS_MENTION_NOTICE_FAILED'
+        'STATUS_MENTION_NOTICE_FAILED',
+        "awaitAck = mutation \|\| jid === 'status@broadcast'",
+        'STATUS_SETTING_VALUES = new Set',
+        'status_setting: statusSetting',
+        'mentionAuthorJid = statusKey\?\.participant',
+        "statusKey\?\.fromMe \? 'status_me'",
+        'effectiveStatusKey = mentionAuthorJid'
     )
     foreach ($marker in $patchMarkers) {
         if ($baileysSrc -notmatch $marker) { throw "Patch Baileys ausente no build: marcador '$marker' não encontrado em $baileysSend — re-aplicar patches (docs/baileys-patches.md)" }
     }
-    Write-BuildLog 'Patches do Baileys verificados (awaitServerAck/onStatusPublished/statusMentionOutcomeHook).' 'SUCCESS'
+    # group-status.js: participant na protocolMessage.key das notices +
+    # messageContextInfo.messageSecret (SEM reportingTokenVersion — notice
+    # real capturada não o carrega) — sem eles a menção não renderiza.
+    $baileysGroupStatus = Join-Path $root 'node_modules\baileys\lib\Utils\group-status.js'
+    if (-not (Test-Path -LiteralPath $baileysGroupStatus)) { throw "Baileys não encontrado: $baileysGroupStatus" }
+    $baileysGsSrc = Get-Content -LiteralPath $baileysGroupStatus -Raw
+    foreach ($marker in @('statusKey\.participant \? \{ participant: statusKey\.participant \}', 'messageContextInfo: \{ messageSecret: randomBytes\(32\) \}')) {
+        if ($baileysGsSrc -notmatch $marker) { throw "Patch Baileys ausente no build: marcador '$marker' não encontrado em $baileysGroupStatus — re-aplicar patches (docs/baileys-patches.md)" }
+    }
+    Write-BuildLog 'Patches do Baileys verificados (awaitServerAck/onStatusPublished/statusMentionOutcomeHook/mentionParticipant).' 'SUCCESS'
 
     $requiredFiles = @(
         'chrome_100_percent.pak', 'chrome_200_percent.pak', 'd3dcompiler_47.dll',

@@ -120,6 +120,7 @@ contextBridge.exposeInMainWorld('api', {
   getStoryAccountReport: (accountId) => ipcRenderer.invoke('get-story-account-report', { accountId }),
   runStoryDiagnostic: (accountId) => ipcRenderer.invoke('run-story-diagnostic', { accountId }),
   probeStoryBroadcast: (mode) => ipcRenderer.invoke('probe-story-broadcast', { mode }),
+  storyDryRun: () => ipcRenderer.invoke('story-dry-run'),
   diagnoseStoryWeb: (accountId) => ipcRenderer.invoke('diagnose-story-web', { accountId }),
   storyBaileysStatus: (accountId) => ipcRenderer.invoke('story-baileys-status', { accountId }),
   storyBaileysConnect: (accountId) => ipcRenderer.invoke('story-baileys-connect', { accountId }),

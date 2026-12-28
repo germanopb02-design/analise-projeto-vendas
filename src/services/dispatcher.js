@@ -1,5 +1,5 @@
 const { processSpintax, contactVars, cleanMessageText, formatPhone, sleep, randomInt, skewedRandom } = require('./messageProcessor');
-const { typeHumanLike } = require('./humanizer');
+const { typeHumanLike, readEditableText } = require('./humanizer');
 const { getWarmupUsageCounts } = require('./warmupStore');
 const accountLock = require('./accountLock');
 const accountGuard = require('./accountGuard');
@@ -63,6 +63,10 @@ class Dispatcher {
     this.runSentCount = 0;
     this.runProcessedCount = 0;
     this.runFailedCount = 0;
+    // Resoluções dry-run/simuladas — contador SEPARADO de runSentCount:
+    // simulação nunca pode inflar "publicado" (auditoria: resumo
+    // "2/2 com sucesso" saía de itens que só resolveram payload).
+    this.runSimCount = 0;
     this.waitingAccounts = new Set();
     this.accountFailures = new Map();
     this._staggeredAccounts = [];
@@ -284,6 +288,11 @@ class Dispatcher {
       // a UI mostra quem está esperando e até quando (mesmo formato do
       // aquecimento). Zerado quando a fila para.
       staggeredAccounts: this.isRunning ? (this._staggeredAccounts || []) : [],
+      // Modo simulação visível no estado: a UI/evidências distinguem
+      // envios simulados de transmissões reais sem inferir pelo log.
+      simulationMode: !!((this.getConfig().settings || {}).simulationMode),
+      // Contador separado: resoluções dry-run NUNCA entram em 'sent'.
+      simulated: this.runSimCount || 0,
       // Só expõe a nota enquanto a espera que a originou ainda está ativa —
       // depois do disparo o valor expira sozinho pelo timestamp.
       paceNote: (this.isRunning && this._paceNoteUntil > Date.now()) ? this._paceNote : ''
@@ -326,6 +335,14 @@ class Dispatcher {
     const heartbeatMs = total <= 10 ? 1000 : 15000;
     const tailSeconds = Math.min(5, total);
     while (this.isRunning) {
+      // Pausa congela a contagem: effectiveNextDispatchAt já compensa o
+      // tempo pausado, então pular o cálculo aqui mantém o restante
+      // constante até a retomada — antes a espera corria pausada e o
+      // próximo disparo saía logo após o Retomar.
+      if (this.isPaused) {
+        await sleep(1000);
+        continue;
+      }
       const remaining = Math.ceil((this.effectiveNextDispatchAt() - Date.now()) / 1000);
       if (remaining <= 0) break;
       const nowMs = Date.now();
@@ -902,7 +919,12 @@ class Dispatcher {
     // seletor, navegação ou conexão.
     let curStage = 'updates';
     try {
-    return await this._postStoryMessageInner(page, message, minCharDelay, maxCharDelay, photoPath, (s) => { curStage = s; });
+    const res = await this._postStoryMessageInner(page, message, minCharDelay, maxCharDelay, photoPath, (s) => { curStage = s; });
+    if (res && res.diag && typeof res.diag._flushMs === 'function') {
+      res.diag._flushMs();
+      delete res.diag._flushMs;
+    }
+    return res;
     } catch (err) {
       const cls = storyErrorClass.classifyStoryFailure({ err, stage: curStage, channel: 'web' });
       return { ok: false, stage: curStage, kind: cls.kind, detail: cls.summary, error: String(err && err.message || err).slice(0, 300) };
@@ -910,13 +932,30 @@ class Dispatcher {
   }
 
   async _postStoryMessageInner(page, message, minCharDelay, maxCharDelay, photoPath, setStage) {
-    const stage = (s) => { if (setStage) setStage(s); return s; };
-    // Diagnóstico por etapa — cada passo registra seu estado real;
-    // publicação só é "ok" com confirmação (editor fechado após enviar).
     const diag = {
       session: 'ok', statusTab: null, drawer: null, composer: null,
       mediaInput: null, mediaSelected: null, editor: null,
-      typed: null, posted: null, confirmed: null
+      typed: null, posted: null, confirmed: null,
+      url: null, ms: {}, editorVisible: null, captionLen: null, insertVia: null
+    };
+    try { diag.url = page.url(); } catch (e) { /* sem url */ }
+    // Marcação forense por sub-etapa: cada stage() registra quanto
+    // tempo a etapa ANTERIOR levou — timeout deixa rastro exato.
+    let tPrev = Date.now();
+    let lastStageName = 'init';
+    const rawStage = (s) => { if (setStage) setStage(s); return s; };
+    const stage = (s) => {
+      const now = Date.now();
+      diag.ms[lastStageName] = (diag.ms[lastStageName] || 0) + (now - tPrev);
+      lastStageName = s;
+      tPrev = now;
+      return rawStage(s);
+    };
+    // Fecha o cronômetro da etapa corrente — chamado pelo wrapper
+    // postStoryMessage antes de devolver o resultado (sucesso ou falha).
+    diag._flushMs = () => {
+      const now = Date.now();
+      diag.ms[lastStageName] = (diag.ms[lastStageName] || 0) + (now - tPrev);
     };
     // Espera a UI do WhatsApp terminar de montar — conta recém-aberta ou
     // em reload não tem o botão de Status e a falha era instantânea.
@@ -957,6 +996,7 @@ class Dispatcher {
       return { ok: false, stage: 'updates', kind: 'selector_error', detail: 'elemento de entrada de Status não encontrado na interface — diagnóstico necessário', probe, diag };
     }
     diag.statusTab = 'encontrada';
+    diag.entryVia = this._storyEntryVia || null;
     this.log(`Story Web: entrada via seletor '${this._storyEntryVia}' (${entry.tag} aria="${entry.aria || entry.testid || ''}").`, 'info');
     await page.click(entrySel).catch(async () => {
       // Fallback: clique via evaluate se o seletor CSS estiver ambíguo.
@@ -1067,22 +1107,90 @@ class Dispatcher {
     }
 
     stage('editor');
-    const editorSelector = '[data-testid="rich-text-input-body"], [data-testid="media-caption-input-container"] [contenteditable="true"], div[contenteditable="true"][role="textbox"], div[contenteditable="true"][data-tab="10"], footer div[contenteditable="true"]';
+    // Seletor de legenda EM PRIORIDADE: primeiro dentro do compositor de
+    // Status (dialog/drawer/modal), genéricos por último. O fallback
+    // 'footer div[contenteditable]' antigo podia casar o composer do chat
+    // principal — visível e editável, mas fora do Story — e a digitação
+    // "funcionava" no lugar errado até estourar o timeout.
+    const editorSelectors = [
+      '[role="dialog"] [data-testid="media-caption-input-container"] [contenteditable="true"]',
+      '[role="dialog"] [data-testid="rich-text-input-body"]',
+      '[data-testid="status-drawer"] [contenteditable="true"], [data-testid="status-tab-drawer"] [contenteditable="true"]',
+      '[data-animate-modal-layer] [data-testid="rich-text-input-body"], [data-animate-modal-layer] [contenteditable="true"]',
+      '[role="dialog"] div[contenteditable="true"][role="textbox"]',
+      '[data-testid="rich-text-input-body"]',
+      '[data-testid="media-caption-input-container"] [contenteditable="true"]',
+      'div[contenteditable="true"][role="textbox"]',
+      'div[contenteditable="true"][data-tab="10"]',
+      'footer div[contenteditable="true"]'
+    ];
     let editor = null;
-    for (let i = 0; i < 4 && !editor; i++) {
-      editor = await page.$(editorSelector).catch(() => null);
+    let editorSelector = null;
+    let editorProbe = null;
+    let sawEditorNode = false;
+    for (let attempt = 0; attempt < 4 && !editor; attempt++) {
+      for (const sel of editorSelectors) {
+        const el = await page.$(sel).catch(() => null);
+        if (!el) continue;
+        sawEditorNode = true;
+        // Nó existe no DOM ≠ editor utilizável: exige visível + editável
+        // (o composer do chat atrás do overlay passa em querySelector
+        // mas reprova aqui quando coberto — e vice-versa).
+        const probe = await page.evaluate(({ probeSel }) => {
+          const e = document.querySelector(probeSel);
+          if (!e) return { found: false };
+          const r = e.getBoundingClientRect();
+          const cs = getComputedStyle(e);
+          const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+          const top = document.elementFromPoint(cx, cy);
+          const covered = !!(top && e !== top && !e.contains(top) && !top.contains(e));
+          return {
+            found: true,
+            visible: r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none',
+            editable: e.isContentEditable !== false,
+            covered,
+            rect: { w: Math.round(r.width), h: Math.round(r.height) }
+          };
+        }, { probeSel: sel }).catch(() => null);
+        if (probe && probe.found && probe.visible && probe.editable && !probe.covered) {
+          editor = el; editorSelector = sel; editorProbe = probe; break;
+        }
+      }
       if (!editor) await sleep(1200);
     }
-    if (!editor) { diag.editor = 'nao_encontrado'; return { ok: false, stage: 'editor', kind: 'selector_error', detail: 'editor de legenda do Status não encontrado — falha interna de interface', diag }; }
+    diag.editorVia = editorSelector || null;
+    diag.editorVisible = editorProbe ? `sim:${JSON.stringify(editorProbe.rect || {})}` : 'nao';
+    if (!editor) {
+      diag.editor = sawEditorNode ? 'invisivel_ou_nao_editavel' : 'nao_encontrado';
+      return { ok: false, stage: 'editor', kind: 'selector_error', detail: sawEditorNode ? 'editor de legenda existe no DOM mas está invisível/não editável/coberto — provável overlay ou compositor não renderizado' : 'nenhum editor de legenda encontrado no compositor de Status — falha interna de interface', diag };
+    }
     diag.editor = 'encontrado';
 
     stage('typing');
-    const typed = await typeHumanLike(page, editorSelector, message, minCharDelay, maxCharDelay, () => this.isRunning);
-    if (!typed) { diag.typed = 'falhou'; return { ok: false, stage: 'typing', kind: 'unknown_error', detail: 'digitação da legenda não confirmada', diag }; }
+    const typed = await typeHumanLike(page, editorSelector, message, minCharDelay, maxCharDelay, () => this.isRunning, {
+      verifyText: message,
+      budgetMs: 90000,
+      insertFallback: true
+    });
+    diag.insertVia = typeHumanLike.lastInfo ? (typeHumanLike.lastInfo.insertMethod || null) : null;
+    diag.captionLen = await readEditableText(page, editorSelector).then((t) => (t || '').length).catch(() => null);
+    if (!typed) { diag.typed = 'falhou'; return { ok: false, stage: 'typing', kind: 'unknown_error', detail: 'digitação da legenda não confirmada (teclado e fallback de inserção falharam ou texto parcial divergente)', diag }; }
     diag.typed = 'ok';
     await sleep(800);
 
-    const postSel = '[aria-label="Enviar"][role="button"], [aria-label="Enviar"], [aria-label*="Post" i], [aria-label*="Publicar"], [aria-label*="Share" i], [aria-label*="Compartilhar"], button[aria-label*="Enviar"]';
+    // Seletor de confirmação em camadas: rótulo PT/EN primeiro (comportamento
+    // atual), depois variantes de data-testid/ícone de envio do WhatsApp Web —
+    // o botão de postar Status já mudou de marcação mais de uma vez.
+    const postSelList = [
+      '[aria-label="Enviar"][role="button"]', '[aria-label="Enviar"]',
+      '[aria-label*="Post" i]', '[aria-label*="Publicar"]',
+      '[aria-label*="Share" i]', '[aria-label*="Compartilhar"]',
+      'button[aria-label*="Enviar"]', '[role="button"][aria-label*="Enviar"]',
+      'button[data-testid*="post" i]', '[data-testid*="post-status" i]',
+      '[aria-label="Post status" i]', '[aria-label*="Post status" i]',
+      'button:has([data-icon="send"])', '[role="button"]:has([data-icon="send"])'
+    ];
+    const postSel = postSelList.join(',');
     let postBtn = null;
     let postSelUsed = null;
     for (const sel of postSel.split(',').map(s => s.trim())) {
@@ -1301,7 +1409,38 @@ class Dispatcher {
     this.runSentCount = 0;
     this.runProcessedCount = 0;
     this.runFailedCount = 0;
+    this.runSimCount = 0;
     this.log(`[Vendas] Stories em sequência: ${campaigns.length} item(ns) da categoria Story por conta (${accounts.length} conta(s)).`);
+
+    // Modo simulação (caminho Web): resolve contas/campanhas/menções e
+    // percorre o lote inteiro com pausas e contadores, mas NUNCA chama
+    // postStoryMessage — nenhuma publicação real sai por esta via.
+    if (settings.simulationMode === true) {
+      this.log('[Vendas][Stories] MODO SIMULAÇÃO ativo (via Web) — itens resolvidos e contados, nenhuma publicação real.', 'warn');
+      let simIdx = 0;
+      for (const account of accounts) {
+        while (this.isRunning && this.isPaused) await sleep(1000);
+        if (!this.isRunning) break;
+        for (let ci = 0; ci < campaigns.length; ci++) {
+          while (this.isRunning && this.isPaused) await sleep(1000);
+          if (!this.isRunning) break;
+          simIdx++;
+          const campaign = campaigns[ci];
+          const label = campaign.ref === 'main' ? 'principal' : `variação ${String(campaign.ref).replace('var:', '')}`;
+          // Simulação conta em runSimCount — NUNCA em runSentCount:
+          // "enviados" na UI e nos resumos é só publicação real.
+          this.runSimCount++;
+          this.runProcessedCount++;
+          this.emitState();
+          this.log(`[SIMULAÇÃO] Story ${ci + 1}/${campaigns.length} (${label}) SERIA publicado pela conta [${account.name}]${mentionNames.length ? ` mencionando ${mentionNames.length} grupo(s)` : ''} — NENHUMA publicação real.`, 'success');
+          if (this.isRunning && ci < campaigns.length - 1) {
+            await this.waitCountdown(Math.max(1, Math.round(randomInt(2, 4))), 'próxima publicação simulada');
+          }
+        }
+      }
+      this.log(`Modo Stories via Web [SIMULAÇÃO] concluído: ${this.runSimCount}/${this.batchTotal} publicação(ões) simulada(s), 0 publicadas de verdade — nenhuma mensagem real enviada.`, 'success');
+      return;
+    }
 
     const cadenceFactor = dayCadence.describe(settings).factor;
     const storyUnsupported = new Set();
@@ -1315,6 +1454,8 @@ class Dispatcher {
     const webCircuit = storyCircuit.load();
     let accountIndex = 0;
     for (const account of accounts) {
+      // Pausa entre contas — mesmo congelamento do caminho Baileys.
+      while (this.isRunning && this.isPaused) await sleep(1000);
       // Anti-ban igual ao envio em grupos: conta em cooldown por restrição
       // ou estourada no teto/hora-dia NÃO publica Story — antes o modo
       // Stories ignorava accountGuard/sendBudget por completo.
@@ -1387,6 +1528,8 @@ class Dispatcher {
       const failedBefore = this.runFailedCount;
       try {
       for (let ci = 0; ci < campaigns.length; ci++) {
+        // Pausa entre itens — o PAUSAR da UI congelava só o loop externo.
+        while (this.isRunning && this.isPaused) await sleep(1000);
         if (!this.isRunning) break;
         const campaign = campaigns[ci];
         try {
@@ -1436,7 +1579,8 @@ class Dispatcher {
             storyCircuit.recordFailure(webCircuit, String(account.id), 'webStatus', {
               kind: failKind,
               stage: res && res.stage,
-              message: (res && (res.detail || res.error)) || cls.summary
+              message: (res && (res.detail || res.error)) || cls.summary,
+              diag: res && res.diag ? res.diag : null
             });
             const causeTxt = webRefused
               ? 'servidor/WhatsApp recusou a publicação de Status — evidência registrada'
@@ -1518,10 +1662,11 @@ class Dispatcher {
         }
       }
       // Resumo por conta ao fim da sequência dela (mesmo formato do
-      // caminho Baileys) — sucesso/falha/motivo sem somar item a item.
+      // caminho Baileys) — publicado/falha/motivo sem somar item a
+      // item. "publicado(s)" = Story real postado no WhatsApp Web.
       const accSent = this.runSentCount - sentBefore;
       const accFail = this.runFailedCount - failedBefore;
-      this.log(`[Vendas][Stories] Resumo [${account.name} · ${account.id}]: ${accSent} sucesso, ${accFail} falha(s)${accFail ? ' — motivos nas linhas de erro acima' : ''}.`, accFail ? 'warn' : 'success');
+      this.log(`[Vendas][Stories] Resumo [${account.name} · ${account.id}]: ${accSent} publicado(s), ${accFail} falha(s)${accFail ? ' — motivos nas linhas de erro acima' : ''}.`, accFail ? 'warn' : 'success');
       } finally {
         storyPublishGuard.end(account.id);
         if (releaseStoryLock) releaseStoryLock();
@@ -1539,7 +1684,7 @@ class Dispatcher {
     this.log('Modo somente Stories concluído. A fila de grupos foi preservada sem alterações.');
   }
 
-  async publishStoriesViaBaileys(settings) {
+  async publishStoriesViaBaileys(settings, runOpts = {}) {
     const svc = this.storyService;
     if (!svc) {
       // Sem motor Baileys não existe menção nativa — publicar pelo WhatsApp
@@ -1577,6 +1722,15 @@ class Dispatcher {
       return true;
     }
     this.log(`[Vendas][Stories] Sequência fixa: ${campaigns.length} item(ns) da categoria Story serão publicados por completo.`);
+
+    // Modo simulação: o lote resolve TUDO de verdade (grupos, menções,
+    // audiência, privacidade, payload) mas cada publicação roda com
+    // dryRun=true no serviço — sendMessage NUNCA é chamado
+    // (sendMessageCalls não incrementa) e nada chega ao status@broadcast.
+    const simulate = settings.simulationMode === true;
+    if (simulate) {
+      this.log('[Vendas][Stories] MODO SIMULAÇÃO ativo — os itens abaixo são resolvidos e contados, mas NENHUM Story será publicado de verdade.', 'warn');
+    }
 
     // Mesma elegibilidade do caminho Web: conta habilitada, não-principal,
     // do contexto ativo — a sessão Baileys só publica se a conta Web dela
@@ -1634,6 +1788,18 @@ class Dispatcher {
       this.log('[Vendas][Stories] Nenhuma sessão Baileys v7 com grupos elegíveis — publicação cancelada (sem fallback Web: menção nativa indisponível).', 'error');
       return true;
     }
+    // Pré-voo explícito: qual conta menciona quais grupos. A seleção é
+    // global (JIDs), mas a menção nativa só existe na sessão dona do
+    // grupo — sem este resumo, uma conta ignorada parecia "bug".
+    this.log(`[Vendas][Stories] Menções resolvidas por conta — ${jobs.map(j => `[${j.sess.accountName || j.sess.accountId}]: ${j.groups.length} grupo(s)`).join(' · ')}. Grupo sem participação na sessão é ignorado nela (menção nativa exige ser membro).`, 'info');
+
+    // PRÉ-VOO (dryRun): a resolução acima é idêntica à publicação real —
+    // daqui para frente NADA é enviado: o serviço monta o payload exato
+    // (statusMentions/statusJidList/statusSetting) e grava na operação
+    // sem chamar sendMessage. Retorna o relatório por conta.
+    if (runOpts && runOpts.dryRun === true) {
+      return await this._dryRunStoryJobs(settings, jobs, campaigns);
+    }
 
     const minD = parseInt(settings.minContactDelay, 10) || 30;
     const maxD = parseInt(settings.maxContactDelay, 10) || 90;
@@ -1650,6 +1816,7 @@ class Dispatcher {
     this.runSentCount = 0;
     this.runProcessedCount = 0;
     this.runFailedCount = 0;
+    this.runSimCount = 0;
     // Contas cujo relay de status@broadcast foi recusado com bad-request
     // — cruzado com as contas sem opção de Status no WhatsApp Web para o
     // fallback/bloqueio explícito (maybeStoryBlockedFallback).
@@ -1677,6 +1844,9 @@ class Dispatcher {
     const webFallbackIds = new Set();
     try {
     for (const job of jobs) {
+      // Pausa congela o lote entre contas — antes o loop só olhava
+      // isRunning e os Stories continuavam publicando com a fila "pausada".
+      while (this.isRunning && this.isPaused) await sleep(1000);
       if (!this.isRunning) break;
       const accountId = job.sess.accountId;
       // Identidade da conta na CONFIGURAÇÃO — é a chave usada pelo canal
@@ -1708,7 +1878,7 @@ class Dispatcher {
         const bothBlockedTxt = webCircOpenToo
           ? ' — WhatsApp Web também sem Status (circuito webStatus aberto): conta segue direto para bloqueio explícito/envio aos grupos'
           : '';
-        const probeAllowed = settings.storyBroadcastProbe === true && storyCircuit.probeStale(circuit, circId) && campaigns.length > 0 && job.groups.length > 0;
+        const probeAllowed = !simulate && settings.storyBroadcastProbe === true && storyCircuit.probeStale(circuit, circId) && campaigns.length > 0 && job.groups.length > 0;
         if (probeAllowed) {
           const camp = campaigns[0];
           try {
@@ -1765,7 +1935,11 @@ class Dispatcher {
       let jobUncertain = false;
       const sentBefore = this.runSentCount;
       const failedBefore = this.runFailedCount;
+      const simBefore = this.runSimCount || 0;
       for (let ci = 0; ci < campaigns.length; ci++) {
+        // Pausa entre itens da sequência: sem isto o PAUSAR da UI não
+        // interrompia a publicação de Stories até o fim do lote.
+        while (this.isRunning && this.isPaused) await sleep(1000);
         if (!this.isRunning || accountDone) break;
         idx++;
         const camp = campaigns[ci];
@@ -1793,22 +1967,49 @@ class Dispatcher {
             // Semente estável da operação: conta + item da campanha. O
             // serviço deriva o opId com hash do conteúdo (inclui o
             // CONTEÚDO da imagem) — retentativa da MESMA peça retoma
-            // notices sem republicar o Status.
-            operationId: `${cfgId}:${camp.ref || 'main'}`,
-            strictAudience: storyNativeStrict
+            // notices sem republicar o Status. Simulação usa semente
+            // própria ('sim'): o registro dry_run nunca colide com a
+            // operação real da mesma peça em story-ops.json.
+            operationId: simulate ? `${cfgId}:${camp.ref || 'main'}:sim` : `${cfgId}:${camp.ref || 'main'}`,
+            strictAudience: storyNativeStrict,
+            // Simulação: o serviço resolve o payload completo e grava a
+            // operação como 'dry_run' SEM chamar sendMessage — a evidência
+            // de transporte real é sendMessageCalls, que não incrementa.
+            dryRun: simulate
           });
-          // Meio-aberto que funcionou: a menção voltou — fecha o circuito.
-          if (circuit[circId] && circuit[circId].broadcast) {
-            storyCircuit.close(circuit, circId, 'broadcast');
-            this.log(`[Vendas][Stories] Circuit breaker [${accountName} · ${accountId}] FECHADO — menção em status@broadcast voltou a funcionar.`, 'success');
+          // Dry-run não é evidência de capacidade: não fecha circuito
+          // nem limpa erro técnico — só a publicação real faz isso.
+          const acctStatusSim = (svc.getStatus && svc.getStatus(accountId)) || {};
+          const lastResSim = acctStatusSim.lastStoryResult || svc.lastStoryResult || {};
+          const wasSimulated = simulate && lastResSim.state === 'dry_run';
+          if (!wasSimulated) {
+            // Meio-aberto que funcionou: a menção voltou — fecha o circuito.
+            if (circuit[circId] && circuit[circId].broadcast) {
+              storyCircuit.close(circuit, circId, 'broadcast');
+              this.log(`[Vendas][Stories] Circuit breaker [${accountName} · ${accountId}] FECHADO — menção em status@broadcast voltou a funcionar.`, 'success');
+            }
+            // Sucesso real limpa o último erro técnico do canal.
+            storyCircuit.clearChannelError(circuit, circId, 'broadcast');
+            sendBudget.recordSend(cfgId);
           }
-          // Sucesso real limpa o último erro técnico do canal.
-          storyCircuit.clearChannelError(circuit, circId, 'broadcast');
-          sendBudget.recordSend(cfgId);
-          this.runSentCount++;
+          // Estados distintos: dry_run NUNCA conta como publicação —
+          // vai para runSimCount; runSentCount é só Story real entregue
+          // ao status@broadcast com ACK das notices.
+          if (wasSimulated) this.runSimCount++; else this.runSentCount++;
           this.runProcessedCount++;
           this.emitState();
-          this.log(`Story ${ci + 1}/${campaigns.length} (${label}) publicado por [${accountName}] mencionando ${job.groups.length} grupo(s) — ${count} participante(s) no statusJidList.`, 'success');
+          if (wasSimulated) {
+            const audSim = lastResSim.audience != null ? lastResSim.audience : count;
+            this.log(`[SIMULAÇÃO] Story ${ci + 1}/${campaigns.length} (${label}) SERIA publicado por [${accountName}] mencionando ${job.groups.length} grupo(s) — dry-run ok: audiência ${audSim}, statusSetting ${lastResSim.payload && lastResSim.payload.statusSetting || '?'} — NENHUMA publicação real, sendMessage não chamado.`, 'success');
+          } else {
+            this.log(`Story ${ci + 1}/${campaigns.length} (${label}) publicado por [${accountName}] mencionando ${job.groups.length} grupo(s) — ${count} participante(s) no statusJidList.`, 'success');
+          }
+          this._logStoryOpDiagnostic({
+            accountName, accountId: cfgId, sessAccountId: accountId,
+            index: ci + 1, total: campaigns.length, label,
+            result: lastResSim, delivery: acctStatusSim.msgDelivery,
+            groupsResolved: job.groups.length, simulated: wasSimulated
+          });
         } catch (err) {
           // Falha NÃO conta como envio: antes runSentCount++ no catch
           // fazia o resumo dizer "2/2 publicação(ões)" com tudo em
@@ -1891,18 +2092,29 @@ class Dispatcher {
       // visíveis sem precisar somar os logs item a item.
       const accSent = this.runSentCount - sentBefore;
       const accFail = this.runFailedCount - failedBefore;
-      accountOutcomes.push({ accountId: cfgId, sent: accSent, failed: accFail });
+      const accSim = (this.runSimCount || 0) - simBefore;
+      accountOutcomes.push({ accountId: cfgId, sent: accSent, failed: accFail, simulated: accSim });
       // Zero sucesso + falhas só definitivas (nunca timeout incerto):
       // a conta tenta a via Web complementar — sucesso parcial fica de
       // fora para não republicar Stories já entregues.
       if (accSent === 0 && accFail > 0 && !jobUncertain) webFallbackIds.add(circId);
-      this.log(`[Vendas][Stories] Resumo [${accountName} · ${accountId}]: ${accSent} sucesso, ${accFail} falha(s)${accFail ? ' — motivos nas linhas de erro acima' : ''}.`, accFail ? 'warn' : 'success');
+      // Resumo honesto por conta: publicado ≠ simulado ≠ falha —
+      // dry-run nunca aparece como "sucesso" de publicação.
+      const simTxt = accSim ? `, ${accSim} simulação(ões) dry-run` : '';
+      this.log(`[Vendas][Stories] Resumo [${accountName} · ${accountId}]: ${accSent} publicado(s)${simTxt}, ${accFail} falha(s)${accFail ? ' — motivos nas linhas de erro acima' : ''}.${simulate ? ' [SIMULAÇÃO] Nenhuma publicação real nesta conta.' : ''}`, accFail ? 'warn' : 'success');
     }
     } finally {
       storyAccountIds.forEach(id => storyPublishGuard.end(id));
     }
     const failed = this.runFailedCount || 0;
-    this.log(`Modo Stories via Baileys concluído: ${this.runSentCount}/${this.batchTotal} publicação(ões) com sucesso, ${failed} falha(s)${failed ? ' — verifique os erros acima' : ''}.`);
+    const simsDone = this.runSimCount || 0;
+    // Resumo final com estados separados: publicações REAIS, simulações
+    // dry-run e falhas nunca se misturam — em simulação o lote inteiro
+    // é declarado explicitamente como "nada publicado".
+    const finalTxt = simulate
+      ? `[SIMULAÇÃO] ${simsDone}/${this.batchTotal} resolução(ões) dry-run OK, 0 publicação(ões) real(is), ${failed} falha(s) — NENHUM Story foi publicado e nenhuma notice transmitida.`
+      : `${this.runSentCount}/${this.batchTotal} publicação(ões) com sucesso, ${failed} falha(s)${failed ? ' — verifique os erros acima' : ''}.`;
+    this.log(`Modo Stories via Baileys concluído: ${finalTxt}`);
     // Stories exigem menção NATIVA — o WhatsApp Web não oferece o
     // mecanismo (statusMentions/statusJidList/notices). Qualquer fallback
     // Web aqui publicaria a imagem com nomes de grupos na legenda,
@@ -1933,6 +2145,127 @@ class Dispatcher {
       this.log(`[Vendas][Stories] Via Web complementar DESATIVADA para ${webFallbackIds.size} conta(s) sem sucesso Baileys — menção nativa de grupos não existe no WhatsApp Web; contas retentam no próximo lote.`, 'warn');
     }
     return true;
+  }
+
+  // Diagnóstico por operação de Story — estados honestos por etapa.
+  // Regra dura: NUNCA declara reconhecimento visual — receipts provam
+  // ENTREGA ao destinatário, não renderização do cartão de menção.
+  // 'visualConfirmation' permanece PENDENTE até verificação humana.
+  _logStoryOpDiagnostic({ accountName, accountId, index, total, label, result, delivery, groupsResolved, simulated }) {
+    try {
+      const r = result || {};
+      const state = String(r.state || 'unknown');
+      const notices = Array.isArray(r.notices) ? r.notices : [];
+      const okNotices = notices.filter(n => n && n.ok);
+      const stateTxt = simulated
+        ? 'SIMULADO (dry_run — nada transmitido)'
+        : (state === 'published' ? 'PUBLICADO'
+          : state === 'published_partial' ? 'PUBLICADO PARCIAL'
+          : state === 'completed' ? 'COMPLETED (retomada idempotente — já publicado antes)'
+          : state.toUpperCase());
+      const noticeTxt = simulated
+        ? `SIMULADA — ${notices.length || (r.payload && r.payload.statusMentions ? r.payload.statusMentions.length : '?')} alvo(s), nenhuma transmitida`
+        : (notices.length
+            ? `TRANSMITIDA ${okNotices.length}/${notices.length} com ACK${okNotices.length < notices.length ? ' (parcial)' : ''}`
+            : (state === 'published' || state === 'completed' ? 'TRANSMITIDA' : 'NÃO TRANSMITIDA'));
+      const ackTxt = simulated
+        ? 'N/A (dry-run)'
+        : (okNotices.length || state === 'published' || state === 'completed' ? 'RECEBIDO' : 'NÃO RECEBIDO');
+      // Receipts por id vigiado (statusId + noticeIds) — snapshot do
+      // momento; recibos continuam chegando depois do fim do lote.
+      const del = (delivery && typeof delivery === 'object') ? delivery : {};
+      const rc = [];
+      if (r.statusId && del[r.statusId]) {
+        rc.push(`status:${del[r.statusId].delivered || 0}d/${del[r.statusId].read || 0}r`);
+      }
+      for (const n of notices) {
+        const d = n && n.noticeId && del[n.noticeId];
+        if (d) rc.push(`notice:${String(n.noticeId).slice(0, 10)}…:${d.delivered || 0}d/${d.read || 0}r`);
+      }
+      const receiptTxt = rc.length
+        ? `${rc.join(' · ')} (snapshot — recibos seguem chegando)`
+        : 'nenhum receipt ainda';
+      this.log(
+        `[DIAGNÓSTICO Story ${index}/${total} (${label})]\n` +
+        `  CONTA: ${accountName} (${accountId})\n` +
+        `  OPERAÇÃO: ${r.operationId || '?'}\n` +
+        `  STORY: ${stateTxt}${r.statusId ? ` — statusId ${r.statusId}` : ''}\n` +
+        `  NOTICE: ${noticeTxt}\n` +
+        `  ACK: ${ackTxt}\n` +
+        `  RECEIPTS: ${receiptTxt}\n` +
+        `  GRUPO: ${groupsResolved} grupo(s) resolvido(s) nesta sessão\n` +
+        `  AUDIÊNCIA: ${r.audience != null ? r.audience : '?'} destinatário(s)\n` +
+        `  PRIVACIDADE: ${r.privacyStatus || '?'}\n` +
+        `  RECONHECIMENTO DO WHATSAPP: NÃO COMPROVADO (entrega ≠ renderização do cartão)\n` +
+        `  VISUALIZAÇÃO: PENDENTE`,
+        'info'
+      );
+    } catch (_) { /* diagnóstico nunca quebra o lote */ }
+  }
+
+  // Pré-voo de publicação de Stories (NÃO ENVIA NADA): para cada job já
+  // resolvido por _resolveStoryMentionJobs chama publishStoryForGroup com
+  // dryRun=true no PRIMEIRO item da campanha — o serviço executa toda a
+  // resolução real (metadados, participantes PN/LID, audiência, privacidade)
+  // e devolve o payload exato que iria ao sendMessage, gravado na
+  // operação com stage 'dry_run'. Nenhum ACK é simulado.
+  async _dryRunStoryJobs(settings, jobs, campaigns) {
+    const svc = this.storyService;
+    const storyNativeStrict = settings.storyNativeStrict === true;
+    const camp = campaigns[0];
+    const accounts = [];
+    for (const job of jobs) {
+      const accountId = job.sess.accountId;
+      const cfgId = String(job.cfgAcc.id || accountId);
+      const accountName = job.cfgAcc.name || job.sess.accountName || accountId;
+      try {
+        const count = await svc.publishStoryForGroup(accountId, {
+          groupJids: job.groups.map(g => g.jid),
+          groupName: job.groups.map(g => g.name || g.jid).join(', '),
+          imagePath: (camp.photos || [])[0] || null,
+          text: cleanMessageText(camp.text || ''),
+          // Semente própria do pré-voo: nunca colide com a operação real
+          // da mesma peça — o diário de ops não confunde dry_run com envio.
+          operationId: `${cfgId}:${camp.ref || 'main'}:dryrun`,
+          strictAudience: storyNativeStrict,
+          dryRun: true
+        });
+        // lastStoryResult é POR CONTA (cada sessão tem sua instância do
+        // serviço) — ler do status agregado da conta, não do manager.
+        const acctStatus = (svc.getStatus && svc.getStatus(accountId)) || {};
+        const r = acctStatus.lastStoryResult || svc.lastStoryResult || {};
+        accounts.push({
+          accountId, accountName, ok: r.state === 'dry_run', audience: count,
+          state: r.state || null, operationId: r.operationId || null,
+          mentions: (r.payload && r.payload.statusMentions) || [],
+          statusJidListCount: r.payload ? r.payload.statusJidListCount : null,
+          statusJidList: r.payload ? r.payload.statusJidList : null,
+          statusSetting: r.payload ? r.payload.statusSetting : null,
+          media: r.payload ? r.payload.media : null,
+          caption: r.payload ? r.payload.caption : null,
+          privacyStatus: r.privacyStatus || null,
+          audienceStats: r.audienceStats || null,
+          groupReport: r.groupReport || null,
+          groupErrors: r.groupErrors || null,
+          error: r.error || null
+        });
+      } catch (err) {
+        const acctStatus = (svc.getStatus && svc.getStatus(accountId)) || {};
+        const lr = acctStatus.lastStoryResult || {};
+        accounts.push({
+          accountId, accountName, ok: false,
+          state: lr.state || 'failed',
+          error: String((err && err.message) || err).slice(0, 300),
+          errorCode: err.code || err.groupErrorCode || lr.errorCode || null,
+          privacyStatus: lr.privacyStatus || null,
+          audienceStats: lr.audienceStats || null,
+          groupErrors: Array.isArray(err.groupErrors) ? err.groupErrors : (lr.groupErrors || null),
+          groupReport: err.groupReport || lr.groupReport || null
+        });
+      }
+    }
+    this.log(`[Vendas][Stories] PRÉ-VOO concluído: ${accounts.filter(a => a.ok).length}/${accounts.length} conta(s) com payload válido — NADA foi enviado ao WhatsApp.`, 'info');
+    return { success: accounts.some(a => a.ok), dryRun: true, accounts };
   }
 
   // Status bloqueado nos DOIS caminhos (Baileys bad-request em
@@ -1980,8 +2313,21 @@ class Dispatcher {
         let groups = [];
         if (mentionSel === 'all') groups = realGroups;
         else if (Array.isArray(mentionSel) && mentionSel.length) {
+          // Mesma regra do fluxo de produção (publishStoriesViaBaileys):
+          // interseção estrita — JID selecionado que não pertence a ESTA
+          // sessão é ignorado aqui também. O fallback anterior
+          // ({jid, name:jid}) enviava JID estrangeiro ao groupMetadata e
+          // tornava a sonda menos fiel que o lote real.
           const byJid = new Map((realGroups || []).map(g => [g.jid, g]));
-          groups = mentionSel.map(j => byJid.get(j) || { jid: j, name: j });
+          const foreign = [];
+          groups = [];
+          for (const jid of mentionSel) {
+            const g = byJid.get(jid);
+            if (g) groups.push(g); else foreign.push(jid);
+          }
+          if (foreign.length) {
+            this.log(`[Vendas][Stories] Diagnóstico status@broadcast [${accountName} · ${accountId}]: ${foreign.length} grupo(s) da seleção não pertencem a esta conta — ignorados na sonda (${foreign.slice(0, 3).join(', ')}${foreign.length > 3 ? '…' : ''}).`, 'warn');
+          }
         }
         if (!groups.length) {
           results.push({ accountId, ok: false, error: 'sem grupos resolvidos para menção' });
@@ -2754,6 +3100,11 @@ class Dispatcher {
         // erro claro, nunca Status/mensagem alternativa.
         if (storyNativeStrict) {
           this.log('[Vendas][Stories] Modo nativo estrito ATIVO: fallback de bloqueio (envio a grupos/marcação) DESATIVADO — falhas de menção nativa encerram com erro explícito, sem publicação alternativa.', 'warn');
+        } else if (settings.simulationMode === true) {
+          // Em simulação nenhum circuito abre e nenhum envio real existe —
+          // o fallback de bloqueio (que posta nos grupos de verdade)
+          // jamais pode rodar aqui.
+          this.log('[Vendas][Stories] MODO SIMULAÇÃO: fallback de bloqueio ignorado — nenhuma postagem real em grupos.', 'info');
         } else {
           await this.maybeStoryBlockedFallback(settings);
         }
@@ -3047,7 +3398,9 @@ class Dispatcher {
       if (sendSuccess) {
         this.accountFailures.set(account.id, 0);
         this._probeCooldownUntil.delete(account.id);
-        sendBudget.recordSend(account.id);
+        // Simulação não consome orçamento real: envios fictícios não
+        // podem queimar a cota hora/dia que protege a conta de verdade.
+        if (!simulation) sendBudget.recordSend(account.id);
         // Consumo do ritmo de novas conversas só após envio confirmado —
         // falha de abertura/envio não queima a cota diária da conta.
         if (!simulation && !isSalesCtx) actionPace.recordAct(account.id, 'new-chat');
@@ -3096,7 +3449,7 @@ class Dispatcher {
                 if (storyErrorClass.opensCircuit(res.kind)) {
                   storyCircuit.open(circ, String(account.id), 'webStatus', res.detail || 'recusa do servidor', { kind: res.kind });
                 } else {
-                  storyCircuit.recordFailure(circ, String(account.id), 'webStatus', { kind: res.kind, stage: res.stage, message: res.detail || res.error });
+                  storyCircuit.recordFailure(circ, String(account.id), 'webStatus', { kind: res.kind, stage: res.stage, message: res.detail || res.error, diag: res.diag || null });
                 }
               }
               this.log(`Story não publicado por [${account.name}]${stageTxt}${kindTxt} — ${res && res.stage === 'updates' ? 'falha interna de identificação da interface (não é bloqueio)' : 'postagem não confirmada'}.`, 'warn');
@@ -3106,7 +3459,9 @@ class Dispatcher {
           }
         }
 
-        if (this.onMessageSent) {
+        // Simulação não grava no histórico de conversas: uma mensagem
+        // "Enviada" fictícia seria indistinguível de um envio real.
+        if (this.onMessageSent && !simulation) {
           try {
             this.onMessageSent({
               accountId: account.id,
@@ -3124,13 +3479,18 @@ class Dispatcher {
         }
         this.updateQueueItem(item.id, {
           status: 'Enviado',
+          // Marca o envio fictício no próprio item — relatórios e a fila
+          // persistida distinguem simulados de transmitidos de verdade.
+          simulated: simulation || undefined,
           accountId: account.id,
           accountName: account.name,
           timestamp: new Date().toLocaleTimeString(),
           sentAt: new Date().toISOString(),
           sentMessage: finalMessage
         });
-        if (isSalesCtx && item.groupJid) {
+        // groupStore.recordSend alimenta os tetos hora/dia e o "último
+        // envio" dos grupos — envio simulado não pode sujar esses dados.
+        if (isSalesCtx && item.groupJid && !simulation) {
           groupStore.recordSend('vendas', item.groupJid, account.id);
         }
       } else {

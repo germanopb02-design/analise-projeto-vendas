@@ -59,3 +59,7 @@ Thumbs.db
 Desktop.ini
 .DS_Store
 *.swp
+
+# ===== Evidências de investigação local (contêm JIDs/dados reais — NÃO versionar) =====
+/_gui-evidence/
+/_research/

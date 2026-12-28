@@ -49,6 +49,19 @@ const STATUS_JID_LIST_MAX = Number(process.env.WA_STORY_V7_STATUS_JID_MAX) > 0
   ? Number(process.env.WA_STORY_V7_STATUS_JID_MAX) : 1000;
 const STATUS_SETTING_DEFAULT = 'contacts';
 const VALID_STATUS_SETTINGS = new Set(['allowlist', 'denylist', 'contacts', 'closefriends', 'customlist']);
+// Mapeamento privacidade IQ (categoria 'status' do fetchPrivacySettings)
+// → valor de <meta status_setting>. São DOIS enums diferentes do
+// protocolo: o IQ usa 'all'/'contacts'/'contacts_blacklist'/'exclude'/
+// 'match_last_seen' e o meta aceita apenas allowlist/denylist/contacts/
+// closefriends/customlist — 'all' NÃO tem representação. Somente o par
+// 'contacts'→'contacts' é declarado com segurança; qualquer outro valor
+// retorna null e o status_setting é OMITIDO do post (o Baileys upstream
+// nunca envia esse campo — omitir é o comportamento comprovado; declarar
+// um valor não mapeado seria metadata falsa e poderia fazer o servidor
+// descartar as menções).
+function privacyToStatusSetting(privacy) {
+  return String(privacy || '').toLowerCase() === 'contacts' ? 'contacts' : null;
+}
 const RECONNECT_BASE_MS = 5000;
 const RECONNECT_MAX_MS = 60000;
 const RECONNECT_MAX_ATTEMPTS = 8;
@@ -313,6 +326,65 @@ function saveStoryOps(ops) {
   } catch (err) { /* best-effort — nunca bloqueia a publicação */ }
 }
 
+// Estados canônicos da operação — SEPARA os dois resultados que o
+// pipeline produz: o Story (publicação no status@broadcast) e a notice
+// de menção (groupStatusMentionMessage). Um pode ter sucesso sem o
+// outro; nunca colapsar em um único "concluído".
+//   story:  pending → preflight → dry_run_success | publishing →
+//           published | failed | blocked (status_uncertain)
+//   notice: pending → notice_sending → notice_sent → notice_delivered →
+//           notice_read | failed | not_applicable (dry-run)
+//   visual: pending até confirmação humana — NUNCA presumida por ACK.
+function deriveStoryOpState(op) {
+  const o = op || {};
+  const stage = String(o.stage || 'pending');
+  let story;
+  let notice;
+  switch (stage) {
+    case 'preparing': story = 'preflight'; notice = 'pending'; break;
+    case 'dry_run': story = 'dry_run_success'; notice = 'not_applicable'; break;
+    case 'status_sending': story = 'publishing'; notice = 'pending'; break;
+    case 'status_uncertain': story = 'blocked'; notice = 'pending'; break;
+    case 'status_published':
+    case 'notices_sending': story = 'published'; notice = 'notice_sending'; break;
+    case 'notices_sent':
+    case 'notices_partially_sent':
+    case 'completed': story = 'published'; notice = 'notice_sent'; break;
+    case 'notices_failed': story = 'published'; notice = 'failed'; break;
+    case 'failed':
+      story = 'failed';
+      notice = o.statusId ? 'failed' : 'not_applicable';
+      break;
+    default: story = 'pending'; notice = 'pending';
+  }
+  // Upgrade por receipts: snapshots {delivered, read} por noticeId —
+  // contagens de userJid distintos confirmados pelo servidor.
+  if (story === 'published' && notice !== 'failed') {
+    const snaps = o.receiptStatus && o.receiptStatus.notices
+      ? Object.values(o.receiptStatus.notices).filter(Boolean) : [];
+    if (snaps.length) {
+      const allRead = snaps.every(s => (s.read || 0) > 0);
+      const anyRead = snaps.some(s => (s.read || 0) > 0);
+      const anyDelivered = snaps.some(s => (s.delivered || 0) > 0 || (s.read || 0) > 0);
+      if (allRead) notice = 'notice_read';
+      else if (anyRead || anyDelivered) notice = 'notice_delivered';
+    }
+  }
+  let visual = o.visualConfirmation || null;
+  if (!visual) {
+    if (story === 'dry_run_success') visual = 'not_applicable';
+    else if (story === 'published' && notice !== 'failed') visual = 'pending';
+  }
+  const state = story !== 'published'
+    ? story
+    : (notice === 'notice_read' ? 'notice_read'
+      : notice === 'notice_delivered' ? 'notice_delivered'
+      : notice === 'failed' ? 'failed'
+      : notice === 'notice_sent' ? 'visual_confirmation_pending'
+      : 'notice_sending');
+  return { state, story, notice, visual };
+}
+
 // Diagnóstico por publicação para o histórico da UI: versão sanitizada
 // das operações de uma conta (sem caminhos de arquivo nem dados de
 // sessão — JIDs de grupo/status já aparecem na interface).
@@ -322,9 +394,14 @@ function storyOpsForAccount(accountId, limit = 25) {
     .filter(o => o && String(o.accountId) === id)
     .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
     .slice(0, limit)
-    .map(o => ({
+    .map(o => {
+      const canon = deriveStoryOpState(o);
+      return {
       opId: o.opId,
       stage: o.stage || null,
+      state: canon.state,
+      storyState: canon.story,
+      noticeState: canon.notice,
       statusId: o.statusId || null,
       groups: Array.isArray(o.mentionJids) ? o.mentionJids.length : 0,
       audienceCount: o.audienceCount || 0,
@@ -334,10 +411,16 @@ function storyOpsForAccount(accountId, limit = 25) {
         target: n.target, ok: !!n.ok, uncertain: !!n.uncertain,
         noticeId: n.noticeId || null, error: n.error || null
       })) : [],
+      // Correlação receipt→op: snapshot agregado por id vigiado
+      // (statusId + noticeIds) e confirmação visual — 'pending' até
+      // verificação humana; NUNCA presumida por ACK/receipt.
+      receiptStatus: o.receiptStatus || null,
+      visualConfirmation: o.visualConfirmation || null,
       error: o.error || null,
       createdAt: o.createdAt || null,
       updatedAt: o.updatedAt || null
-    }));
+      };
+    });
   return ops;
 }
 
@@ -448,6 +531,27 @@ class StoryBaileysV7Service {
     this._reconnectTimer = null;
     this._version = null;
     this.lastStoryResult = null;
+    // Notices de menção de Status RECEBIDAS por esta conta (prova de
+    // entrega no destinatário — o ACK de envio não comprova isso).
+    this.incomingMentions = [];
+    // Prova de entrega: ids de status/notice publicados neste socket e
+    // o último estado de receipts observado para cada um.
+    this._deliveryWatch = new Set();
+    this._deliveryUsers = {};
+    this.msgDelivery = {};
+    // Log por-receipt (auditável): cada receipt de entrega/leitura vira
+    // um registro com JID mascarado + timestamp + tipo — permite
+    // comprovar a origem de cada contagem sem expor participantes.
+    this.msgReceiptLog = [];
+    // Associação receipt→operação: cada id vigiado (statusId/noticeId)
+    // aponta para o opId dono — receipts NUNCA se misturam entre
+    // operações nem com ids de publicações anteriores.
+    this._opReceiptIndex = new Map();
+    this._opReceiptDirty = new Set();
+    this._opReceiptFlushTimer = null;
+    // Contador de transmissões reais deste socket: prova auditável de
+    // que dryRun/pré-voo nunca chega ao sendMessage (delta deve ser 0).
+    this.sendMessageCalls = 0;
     this.relayTimeoutMs = RELAY_TIMEOUT_MS;
     this.metadataTimeoutMs = GROUP_METADATA_TIMEOUT_MS;
     this.statusJidListMax = Number(opts.statusJidListMax) > 0 ? Number(opts.statusJidListMax) : STATUS_JID_LIST_MAX;
@@ -494,8 +598,18 @@ class StoryBaileysV7Service {
       pairingAttempts: this.reconnectAttempts,
       pairingDeclined: this.pairingDeclined,
       lastStoryResult: this.lastStoryResult || null,
+      incomingMentions: (this.incomingMentions || []).slice(-10),
+      msgDelivery: this.msgDelivery || {},
+      msgReceiptLog: (this.msgReceiptLog || []).slice(-50),
+      sendMessageCalls: this.sendMessageCalls || 0,
       privacyStatus: this.privacyStatus || null,
-      privacyAt: this.privacyAt || null
+      privacyAt: this.privacyAt || null,
+      // Prova de runtime dos patches do messages-send.js: se o pacote
+      // instalado for substituído por um baileys limpo, resendStatus-
+      // MentionNotices some e o diagnóstico denuncia na hora.
+      patches: this.sock
+        ? { mentionNoticesResend: typeof this.sock.resendStatusMentionNotices === 'function' }
+        : null
     };
   }
 
@@ -556,6 +670,20 @@ class StoryBaileysV7Service {
       this.sock = sock;
       sock.ev.on('creds.update', saveCreds);
       sock.ev.on('connection.update', (u) => this._onConnectionUpdate(u));
+      // App-state sync pode empurrar a privacidade de Status sem IQ
+      // ('settings.update' → setting 'statusPrivacy') — mantém o cache
+      // por conta fresco entre publishes e reconexões.
+      sock.ev.on('settings.update', (u) => this._onSettingsUpdate(u));
+      // Prova de entrega: registra notices groupStatusMentionMessage/
+      // statusMentionMessage que CHEGAM a esta conta — o ACK de envio
+      // só confirma o stanza, não a recepção pelos membros do grupo.
+      sock.ev.on('messages.upsert', (u) => this._onMessagesUpsert(u));
+      // Recibos de entrega/leitura: para grupos e status@broadcast o
+      // Baileys emite 'message-receipt.update' (um por participante);
+      // 'messages.update' cobre o caso não-grupo. Ambos alimentam a
+      // prova de entrega — ACK de envio ≠ entrega confirmada.
+      sock.ev.on('messages.update', (u) => this._onMessagesUpdate(u));
+      sock.ev.on('message-receipt.update', (u) => this._onMessageReceiptUpdate(u));
       // 'open' real pode chegar antes do connect() resolver — o estado
       // é promovido pelo handler; aqui só aguardamos um tick para o
       // caller saber que o socket foi criado.
@@ -568,6 +696,270 @@ class StoryBaileysV7Service {
     } finally {
       this.connecting = false;
     }
+  }
+
+  // messages.upsert → detecta notices de menção de Status recebidas.
+  // Sanitizado: só JIDs/statusId/tipo — sem conteúdo de mensagem.
+  _onMessagesUpsert(u) {
+    try {
+      const msgs = u && Array.isArray(u.messages) ? u.messages : [];
+      for (const msg of msgs) {
+        if (!msg || !msg.message) continue;
+        const raw = msg.message;
+        const content = (baileys && baileys.normalizeMessageContent)
+          ? baileys.normalizeMessageContent(raw) : raw;
+        const mention = baileys && baileys.getStatusMention
+          ? (baileys.getStatusMention(content) || baileys.getStatusMention(raw)) : null;
+        if (!mention) continue;
+        const key = msg.key || {};
+        // Estrutura da protocolMessage interna (sanitizada): presença de
+        // participant/timestampMs/messageSecret — comparável com notices
+        // reais de clientes oficiais para achar divergências de payload.
+        const proto = content && (content.groupStatusMentionMessage || content.statusMentionMessage);
+        const inner = proto && proto.message && proto.message.protocolMessage;
+        const pkey = inner && inner.key;
+        const rec = {
+          at: Date.now(),
+          chat: key.remoteJid ? String(key.remoteJid) : null,
+          participant: key.participant ? String(key.participant) : null,
+          fromMe: !!key.fromMe,
+          statusId: mention.statusId || (mention.statusKey && mention.statusKey.id) || null,
+          isGroupMention: !!mention.isGroupMention,
+          struct: inner ? {
+            keyRemoteJid: pkey && pkey.remoteJid ? String(pkey.remoteJid) : null,
+            keyFromMe: pkey ? !!pkey.fromMe : null,
+            keyHasParticipant: !!(pkey && pkey.participant),
+            keyParticipantDomain: pkey && pkey.participant
+              ? (String(pkey.participant).split('@').pop() || 'NO_AT')
+              : null,
+            // participant da protocolMessage = autor do Status; compara
+            // com o remetente da notice (key.participant do grupo).
+            keyParticipantMatchesSender: !!(pkey && pkey.participant && key.participant
+              && String(pkey.participant).split(':')[0] === String(key.participant).split(':')[0]),
+            hasTimestampMs: inner.timestampMs != null,
+            timestampMs: inner.timestampMs != null ? Number(inner.timestampMs) || null : null,
+            type: inner.type != null ? Number(inner.type) : null,
+            hasMessageSecret: !!(raw.messageContextInfo && raw.messageContextInfo.messageSecret),
+            hasReportingTokenVersion: raw.messageContextInfo && raw.messageContextInfo.reportingTokenVersion != null,
+            // Inventário completo de campos presentes (sem valores
+            // sensíveis): permite diff campo-a-campo com a notice
+            // gerada localmente.
+            keyFields: pkey ? Object.keys(pkey).sort() : null,
+            protoFields: inner ? Object.keys(inner).sort() : null,
+            mciFields: raw.messageContextInfo ? Object.keys(raw.messageContextInfo).sort() : null,
+            noticeFields: content ? Object.keys(content).filter(k => /mention/i.test(k)) : null
+          } : null
+        };
+        this.incomingMentions.push(rec);
+        if (this.incomingMentions.length > 50) {
+          this.incomingMentions = this.incomingMentions.slice(-50);
+        }
+        this.log(`Notificação de menção de Status RECEBIDA — statusId=${rec.statusId} ${rec.isGroupMention ? 'de grupo' : 'de usuário'} via ${rec.chat} (de ${rec.participant || rec.chat}).`, 'info');
+        this.emit();
+      }
+    } catch (_) { /* diagnóstico nunca derruba o socket */ }
+  }
+
+  // Registra quais ids de entrega pertencem a qual operação — base do
+  // receiptStatus persistido por op em story-ops.json.
+  _indexDeliveryForOp(opId, ...ids) {
+    const oid = opId && String(opId);
+    if (!oid) return;
+    for (const id of ids) {
+      const v = id && String(id);
+      if (!v) continue;
+      this._opReceiptIndex.delete(v);
+      this._opReceiptIndex.set(v, oid);
+    }
+    while (this._opReceiptIndex.size > 200) {
+      this._opReceiptIndex.delete(this._opReceiptIndex.keys().next().value);
+    }
+  }
+
+  // Marca ops donas dos ids que receberam receipt — flush agregado e
+  // throttled (2s) para não reescrever story-ops.json por participante.
+  _markOpReceiptsDirty(...ids) {
+    for (const id of ids) {
+      const opId = this._opReceiptIndex.get(String(id));
+      if (opId) this._opReceiptDirty.add(opId);
+    }
+    if (this._opReceiptDirty.size && !this._opReceiptFlushTimer) {
+      this._opReceiptFlushTimer = setTimeout(() => {
+        this._opReceiptFlushTimer = null;
+        this._flushOpReceipts();
+      }, 2000);
+      if (this._opReceiptFlushTimer.unref) this._opReceiptFlushTimer.unref();
+    }
+  }
+
+  _flushOpReceipts() {
+    const dirty = [...this._opReceiptDirty];
+    this._opReceiptDirty.clear();
+    if (!dirty.length) return;
+    const ops = loadStoryOps();
+    let changed = false;
+    for (const opId of dirty) {
+      const op = ops[opId];
+      if (!op) continue;
+      const noticeIds = (Array.isArray(op.notices) ? op.notices : []).map(n => n && n.noticeId).filter(Boolean).map(String);
+      const ids = [op.statusId, ...noticeIds].filter(Boolean).map(String);
+      if (!ids.length) continue;
+      const receiptStatus = { at: Date.now(), status: null, notices: {} };
+      for (const id of ids) {
+        const d = this.msgDelivery[id];
+        const snap = { delivered: (d && d.delivered) || 0, read: (d && d.read) || 0 };
+        if (id === String(op.statusId)) receiptStatus.status = snap;
+        else receiptStatus.notices[id] = snap;
+      }
+      // Só grava se o snapshot mudou — receipts repetidos do mesmo
+      // participante não devem reescrever o arquivo a cada flush.
+      if (JSON.stringify(op.receiptStatus) !== JSON.stringify(receiptStatus)) {
+        op.receiptStatus = receiptStatus;
+        ops[opId] = op;
+        changed = true;
+      }
+      if ((op.stage === 'completed' || op.stage === 'notices_partially_sent') && op.visualConfirmation !== 'confirmed') {
+        op.visualConfirmation = 'pending';
+      }
+      const canon = deriveStoryOpState(op);
+      op.state = canon.state;
+      op.storyState = canon.story;
+      op.noticeState = canon.notice;
+      ops[opId] = op;
+      changed = true;
+    }
+    if (changed) saveStoryOps(ops);
+  }
+
+  // Marca ids de Status/notices para acompanhamento de receipts.
+  // Mantém no máximo 40 ids — o mais antigo é descartado.
+  _watchDeliveryIds(...ids) {
+    for (const id of ids) {
+      const v = id && String(id);
+      if (!v) continue;
+      this._deliveryWatch.delete(v);
+      this._deliveryWatch.add(v);
+    }
+    while (this._deliveryWatch.size > 40) {
+      const old = this._deliveryWatch.values().next().value;
+      this._deliveryWatch.delete(old);
+      delete this._deliveryUsers[old];
+      delete this.msgDelivery[old];
+    }
+    if (!this.msgDelivery || typeof this.msgDelivery !== 'object') this.msgDelivery = {};
+    if (!this._deliveryUsers || typeof this._deliveryUsers !== 'object') this._deliveryUsers = {};
+  }
+
+  // Mascara JID para logs: domínio preservado, parte do usuário reduzida
+  // aos 4 últimos dígitos (ex.: '***6238@s.whatsapp.net').
+  _maskJid(jid) {
+    const s = String(jid || '');
+    const at = s.lastIndexOf('@');
+    if (at < 0) return '***';
+    const user = s.slice(0, at);
+    const domain = s.slice(at);
+    const tail = user.replace(/\D/g, '').slice(-4) || user.slice(-2);
+    return `***${tail}${domain}`;
+  }
+
+  _logReceipt(id, chat, user, kind) {
+    if (!Array.isArray(this.msgReceiptLog)) this.msgReceiptLog = [];
+    this.msgReceiptLog.push({
+      id, chat: chat ? String(chat) : null,
+      user: this._maskJid(user), kind, at: Date.now()
+    });
+    if (this.msgReceiptLog.length > 200) {
+      this.msgReceiptLog = this.msgReceiptLog.slice(-200);
+    }
+  }
+
+  // messages.update → receipts de entrega/leitura das mensagens
+  // publicadas por esta conta. Para mensagens de grupo, cada receipt
+  // carrega o participante que confirmou — a contagem de receipts
+  // distintos é a prova de entrega aos membros.
+  _onMessagesUpdate(u) {
+    try {
+      const updates = u && Array.isArray(u) ? u : (u && Array.isArray(u.updates) ? u.updates : []);
+      let touched = false;
+      const receiptIds = new Set();
+      for (const item of updates) {
+        const key = item && item.key;
+        const id = key && key.id ? String(key.id) : null;
+        if (!id || !this._deliveryWatch.has(id)) continue;
+        const upd = item.update || {};
+        // update.receipt: objeto único ou array de receipts por participante
+        const receipts = upd.receipt ? (Array.isArray(upd.receipt) ? upd.receipt : [upd.receipt]) : [];
+        for (const r of receipts) {
+          if (r && r.user) this._logReceipt(id, key.remoteJid, r.user, 'update');
+        }
+        if (receipts.length) receiptIds.add(id);
+        const users = new Set(receipts.map(r => r && r.user ? String(r.user) : null).filter(Boolean));
+        const prev = this.msgDelivery[id] || { id, delivered: 0, status: null, at: 0 };
+        const delivered = Math.max(prev.delivered || 0, users.size);
+        const status = upd.status != null ? Number(upd.status) : prev.status;
+        if (delivered !== prev.delivered || status !== prev.status) {
+          this.msgDelivery[id] = { id, delivered, status, at: Date.now() };
+          touched = true;
+        }
+      }
+      // Limpa estruturas das ids que saíram da janela de observação.
+      for (const k of Object.keys(this.msgDelivery)) {
+        if (!this._deliveryWatch.has(k)) {
+          delete this.msgDelivery[k];
+          delete this._deliveryUsers[k];
+        }
+      }
+      if (receiptIds.size) this._markOpReceiptsDirty(...receiptIds);
+      if (touched) this.emit();
+    } catch (_) { /* diagnóstico nunca derruba o socket */ }
+  }
+
+  // message-receipt.update → receipts por participante para mensagens
+  // de grupo e status@broadcast. Cada item: {key:{remoteJid,id,...},
+  // receipt:{userJid, receiptTimestamp|readTimestamp|playedTimestamp}}.
+  // A contagem de userJid distintos delivered/read é a prova de que os
+  // membros do grupo (ou a audiência do Status) receberam a mensagem.
+  _onMessageReceiptUpdate(u) {
+    try {
+      const items = Array.isArray(u) ? u : [];
+      let touched = false;
+      const receiptIds = new Set();
+      for (const item of items) {
+        const key = item && item.key;
+        const id = key && key.id ? String(key.id) : null;
+        if (!id || !this._deliveryWatch.has(id)) continue;
+        const receipt = item.receipt || {};
+        const user = receipt.userJid ? String(receipt.userJid) : null;
+        if (!user) continue;
+        const isRead = receipt.readTimestamp != null || receipt.playedTimestamp != null;
+        const isDelivered = receipt.receiptTimestamp != null || isRead;
+        if (!isDelivered && !isRead) continue;
+        this._logReceipt(id, key.remoteJid, user, isRead ? 'read' : 'delivered');
+        receiptIds.add(id);
+        if (!this._deliveryUsers[id]) this._deliveryUsers[id] = { delivered: new Set(), read: new Set() };
+        const sets = this._deliveryUsers[id];
+        const before = sets.delivered.size + '/' + sets.read.size;
+        if (isDelivered) sets.delivered.add(user);
+        if (isRead) { sets.read.add(user); sets.delivered.add(user); }
+        const after = sets.delivered.size + '/' + sets.read.size;
+        if (before !== after) {
+          const prev = this.msgDelivery[id] || {};
+          this.msgDelivery[id] = {
+            id,
+            chat: key.remoteJid ? String(key.remoteJid) : (prev.chat || null),
+            isGroupChat: /@g\.us$/.test(String(key.remoteJid || '')),
+            isStatusChat: key.remoteJid === 'status@broadcast',
+            delivered: sets.delivered.size,
+            read: sets.read.size,
+            status: prev.status != null ? prev.status : null,
+            at: Date.now()
+          };
+          touched = true;
+        }
+      }
+      if (receiptIds.size) this._markOpReceiptsDirty(...receiptIds);
+      if (touched) this.emit();
+    } catch (_) { /* diagnóstico nunca derruba o socket */ }
   }
 
   _onConnectionUpdate(u) {
@@ -630,6 +1022,23 @@ class StoryBaileysV7Service {
         this._scheduleReconnect();
       }
     }
+  }
+
+  // Handler de 'settings.update' do socket: apenas a privacidade de
+  // Status interessa a este serviço — outros settings são ignorados.
+  // O valor chega do app-state sync da PRÓPRIA sessão (nunca compartilhado
+  // entre contas) e substitui o cache persistido.
+  _onSettingsUpdate(u) {
+    try {
+      if (u && u.setting === 'statusPrivacy' && typeof u.value === 'string' && u.value
+          && u.value !== this.privacyStatus) {
+        this.privacyStatus = u.value;
+        this.privacyAt = Date.now();
+        saveStoryPrivacy(this.accountId, u.value);
+        this.log(`Privacidade de Status atualizada via settings.update: ${u.value}.`, 'info');
+        this.emit();
+      }
+    } catch (err) { /* best-effort — nunca quebra o socket */ }
   }
 
   _scheduleReconnect() {
@@ -929,7 +1338,10 @@ class StoryBaileysV7Service {
       return this.privacyStatus || null;
     }
     try {
-      const settings = await this.sock.fetchPrivacySettings();
+      // force=true: o Baileys cacheia privacySettings por socket — sem
+      // force, uma troca de privacidade no app oficial só apareceria
+      // numa nova conexão. Um IQ por publicação é custo desprezível.
+      const settings = await this.sock.fetchPrivacySettings(true);
       const raw = settings && (settings.status !== undefined ? settings.status : settings.Status);
       if (raw != null) {
         const v = String(raw);
@@ -955,6 +1367,11 @@ class StoryBaileysV7Service {
 
   _opSave(op) {
     op.updatedAt = Date.now();
+    const canon = deriveStoryOpState(op);
+    op.state = canon.state;
+    op.storyState = canon.story;
+    op.noticeState = canon.notice;
+    if (!op.visualConfirmation && canon.visual) op.visualConfirmation = canon.visual;
     const ops = loadStoryOps();
     ops[op.opId] = op;
     saveStoryOps(ops);
@@ -1020,8 +1437,12 @@ class StoryBaileysV7Service {
       throw err;
     }
     this._mergeNoticeOutcomes(op, outcomes);
+    // Acompanha receipts das notices reenviadas + do Status já publicado.
+    this._watchDeliveryIds(statusKey && statusKey.id, outcomes.map(o => o && o.noticeId));
+    this._indexDeliveryForOp(op.opId, statusKey && statusKey.id, ...outcomes.map(o => o && o.noticeId));
     const allOk = (op.notices || []).every(n => n.ok);
     op.stage = allOk ? 'completed' : 'notices_partially_sent';
+    if (allOk) op.visualConfirmation = op.visualConfirmation || 'pending';
     this._opSave(op);
     this.lastStoryResult = {
       engine: ENGINE, state: op.stage, stage: 'done', resumed: true,
@@ -1090,6 +1511,12 @@ class StoryBaileysV7Service {
         accountId: this.accountId, seed: operationId,
         groupJids: jids, mediaFp, text
       });
+      // dryRun grava em operação PRÓPRIA (sufixo ':dryrun'): o pré-voo
+      // nunca toca o registro da operação real — não retoma notices,
+      // não herda stage 'completed', não apaga statusId/noticeIds já
+      // confirmados. A guarda extra em RESUMABLE abaixo é redundante
+      // mas explícita.
+      if (params.dryRun === true) opId = `${opId}:dryrun`;
       const prior = this._opLoad(opId);
       // Status possivelmente publicado sem confirmação (timeout de ACK
       // ou crash no meio do relay): NUNCA republicar às cegas — a
@@ -1106,7 +1533,12 @@ class StoryBaileysV7Service {
         throw err;
       }
       const RESUMABLE = new Set(['status_published', 'notices_sending', 'notices_partially_sent', 'notices_sent', 'notices_failed', 'completed']);
-      if (prior && prior.statusId && RESUMABLE.has(prior.stage)) {
+      // dryRun NUNCA retoma nem retorna resultado de op real: simular
+      // não pode disparar _resumeStoryNotices (envio real de notices)
+      // nem herdar o 'completed' de uma publicação anterior — o
+      // pré-voo sempre resolve o payload do zero e grava stage
+      // 'dry_run' na operação correspondente.
+      if (params.dryRun !== true && prior && prior.statusId && RESUMABLE.has(prior.stage)) {
         if (prior.stage === 'completed') {
           // Operação já concluída com sucesso — idempotente: retorna o
           // resultado gravado sem tocar no socket.
@@ -1246,24 +1678,44 @@ class StoryBaileysV7Service {
       }
       this.log(`Story: ${mentionJids.length} menção(ões) nativa(s) [${mentionJids.join(', ')}], audiência ${audience.length}/${audienceTotal} destinatário(s) (${groupsOk} grupo(s) resolvidos, ${groupsFail} falha(s); participantes: ${audienceStats.pn} PN, ${audienceStats.lidOnly} só-LID, ${audienceStats.unresolved} não resolvidos, ${audienceStats.unnormalized} não normalizados${pnLidEquiv.size ? `, ${pnLidEquiv.size / 2} equivalência(s) PN↔LID` : ''})${isDiagPlain ? ` [diag:${mode}]` : ''}${strictAudience ? ' [estrito]' : ''}.`);
 
-      // Privacidade real da conta (somente leitura) — registrada no
-      // diagnóstico; statusSetting efetivo continua explícito/config.
+      // Privacidade real da conta (somente leitura) — o status_setting
+      // declarado DERIVA dela via privacyToStatusSetting: 'contacts'→
+      // 'contacts'; valores sem representação no enum do <meta> ('all',
+      // 'contacts_blacklist', 'exclude', 'match_last_seen' etc.) omitem
+      // o campo — igual ao Baileys upstream, que nunca envia
+      // status_setting. Declarar um valor fixo ('contacts') para uma
+      // conta 'all' era metadata falsa E tornava o gate impossível de
+      // passar ('all' não existe em VALID_STATUS_SETTINGS).
       const privacyStatus = await this.fetchStatusPrivacy();
+      const mappedSetting = privacyToStatusSetting(privacyStatus);
+      // Override explícito do chamador (params.statusSetting). No modo
+      // estrito ele precisa ser VERIFICÁVEL contra a privacidade real —
+      // declaração que o protocolo não confirma bloqueia a publicação.
+      const explicitSetting = isDiagPlain ? null
+        : (VALID_STATUS_SETTINGS.has(String(statusSetting || '').toLowerCase())
+          ? String(statusSetting).toLowerCase() : null);
+      // statusSetting planejado (mesma precedência do envio abaixo):
+      // override explícito > derivado da privacidade real > default
+      // configurado SOMENTE quando a privacidade é desconhecida.
+      const plannedSetting = isDiagPlain ? undefined
+        : (explicitSetting || (privacyStatus ? mappedSetting : this.statusSetting) || undefined);
       if (privacyStatus) {
-        this.log(`Privacidade de Status da conta [${this.accountName}]: ${privacyStatus} — statusSetting configurado: ${this.statusSetting} (mapeamento automático NÃO aplicado — não confirmado pelo protocolo).`, 'info');
+        this.log(`Privacidade de Status da conta [${this.accountName}]: ${privacyStatus} — status_setting ${plannedSetting ? `declarado: ${plannedSetting}` : 'OMITIDO (sem representação confirmada no protocolo — mesmo comportamento do Baileys upstream)'}.`, 'info');
       }
-      // statusSetting planejado (mesma precedência do envio abaixo).
-      const plannedSetting = isDiagPlain ? undefined : (VALID_STATUS_SETTINGS.has(String(statusSetting || '').toLowerCase())
-        ? String(statusSetting).toLowerCase() : this.statusSetting);
-      // Gate de privacidade do modo estrito: sem valor real da conta ou
-      // com privacidade divergente do status_setting planejado, o
-      // servidor pode descartar as menções — publicação bloqueada com
-      // motivo explícito em vez de sucesso falso.
+      // Gate de privacidade do modo estrito: privacidade desconhecida
+      // bloqueia (não dá para confirmar a declaração); override explícito
+      // precisa bater com o mapeamento da privacidade real. Sem override,
+      // a declaração deriva da privacidade — consistência por construção.
       if (strictAudience && mentionJids.length) {
         const preReasons = [];
-        if (!privacyStatus) preReasons.push('privacidade de Status da conta desconhecida (fetchPrivacySettings sem resposta)');
-        else if (plannedSetting && privacyStatus !== plannedSetting) {
-          preReasons.push(`privacidade real '${privacyStatus}' diverge do statusSetting planejado '${plannedSetting}' — compatibilidade não confirmada`);
+        if (!privacyStatus) {
+          preReasons.push('privacidade de Status da conta desconhecida (fetchPrivacySettings sem resposta)');
+        } else if (explicitSetting) {
+          if (!mappedSetting) {
+            preReasons.push(`statusSetting explícito '${explicitSetting}' não verificável — privacidade real '${privacyStatus}' não tem representação confirmada no protocolo`);
+          } else if (explicitSetting !== mappedSetting) {
+            preReasons.push(`statusSetting explícito '${explicitSetting}' diverge da privacidade real '${privacyStatus}'`);
+          }
         }
         if (preReasons.length) {
           const err = new Error(`Publicação bloqueada no pré-voo estrito: ${preReasons.join('; ')}.`);
@@ -1321,6 +1773,43 @@ class StoryBaileysV7Service {
       const effSetting = plannedSetting;
       if (effSetting) opts.statusSetting = effSetting;
 
+      // PRÉ-VOO (dryRun): tudo já foi resolvido — menções, audiência,
+      // privacidade e o opts exato do sendMessage. Grava o payload que
+      // SERIA transmitido na operação e retorna SEM tocar o socket:
+      // nenhuma evidência de ACK/publicação é simulada.
+      if (params.dryRun === true) {
+        op.stage = 'dry_run';
+        // Nada foi transmitido — não existe confirmação visual a.
+        op.visualConfirmation = 'not_applicable';
+        op.audienceCount = audience.length;
+        op.audienceStats = audienceStats;
+        op.privacyStatus = privacyStatus;
+        op.groupReport = groupReport;
+        op.groupErrors = groupErrors.length ? groupErrors : null;
+        op.payload = {
+          destination: 'status@broadcast',
+          statusMentions: mentionJids,
+          statusJidListCount: audience.length,
+          statusJidList: audience,
+          statusSetting: effSetting || null,
+          media: imagePath ? { path: imagePath, kind: isVideoPath(imagePath) ? 'video' : 'image' } : null,
+          caption: caption || null
+        };
+        this._opSave(op);
+        this.lastStoryResult = {
+          engine: ENGINE, state: 'dry_run', stage: 'preflight',
+          operationId: opId,
+          groupsRequested: jids.length, groupsResolved: groupsOk,
+          mentionsValid: mentionJids.length, audience: audience.length,
+          audienceStats, privacyStatus, groupReport,
+          groupErrors: groupErrors.length ? groupErrors : null,
+          payload: op.payload,
+          at: Date.now()
+        };
+        this.emit();
+        return audience.length;
+      }
+
       op.stage = 'status_sending';
       op.audienceCount = audience.length;
       op.audienceStats = audienceStats;
@@ -1339,6 +1828,7 @@ class StoryBaileysV7Service {
       let msg;
       let relayTimer = null;
       try {
+        this.sendMessageCalls++;
         msg = await Promise.race([
           this.sock.sendMessage('status@broadcast', content, opts),
           new Promise((_, reject) => {
@@ -1354,8 +1844,16 @@ class StoryBaileysV7Service {
       // Status aceito + notices aceitas (o v7 lança se qualquer notice
       // falhar — sendMessage só resolve com TUDO confirmado por ACK).
       const noticeResults = Array.isArray(msg && msg.statusMentionResults) ? msg.statusMentionResults : [];
+      // Prova de entrega: marca statusId + noticeIds para acompanhar os
+      // receipts de delivery/read que o servidor devolve por participante.
+      this._watchDeliveryIds(statusId, noticeResults.map(o => o && o.noticeId));
+      this._indexDeliveryForOp(opId, statusId, ...noticeResults.map(o => o && o.noticeId));
       op.stage = 'completed';
       op.statusId = statusId || null;
+      // ACKs de envio/notice recebidos — a RENDERIZAÇÃO do cartão de
+      // menção no WhatsApp do destinatário nunca é presumida: fica
+      // 'pending' até confirmação visual humana.
+      op.visualConfirmation = 'pending';
       op.statusKey = msg && msg.key ? {
         remoteJid: msg.key.remoteJid, fromMe: !!msg.key.fromMe, id: msg.key.id,
         participant: msg.key.participant || null
@@ -1671,6 +2169,7 @@ module.exports = {
   jidUserKey,
   buildStatusAudience,
   storyOpsForAccount,
+  deriveStoryOpState,
   storyMediaFingerprint,
   _resetInstanceForTests
 };

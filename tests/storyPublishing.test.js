@@ -1023,7 +1023,7 @@ test('lote Baileys emite resumo por conta (sucesso/falha) ao final da sequência
   const ok = await dispatcher.publishStoriesViaBaileys({ storyMentionGroups: 'all', minContactDelay: 0, maxContactDelay: 0 });
   assert.equal(ok, true);
   assert.ok(
-    logs.some(l => /Resumo \[St · acc_st\]: 1 sucesso, 0 falha\(s\)/.test(String(l.msg))),
+    logs.some(l => /Resumo \[St · acc_st\]: 1 publicado\(s\), 0 falha\(s\)/.test(String(l.msg))),
     `resumo por conta esperado, logs: ${logs.map(l => l.msg).join(' | ')}`
   );
   storyPublishGuard.clear();
@@ -1032,7 +1032,7 @@ test('lote Baileys emite resumo por conta (sucesso/falha) ao final da sequência
 test('resumo por conta também existe na via Web e falha não infla sucesso', () => {
   const webFn = dispatcherSrc.match(/async publishStoriesForConnectedAccounts[\s\S]*?\n  \}/);
   assert.ok(webFn);
-  assert.match(webFn[0], /Resumo \[\$\{account\.name\} · \$\{account\.id\}\]: \$\{accSent\} sucesso, \$\{accFail\} falha\(s\)/);
+  assert.match(webFn[0], /Resumo \[\$\{account\.name\} · \$\{account\.id\}\]: \$\{accSent\} publicado\(s\), \$\{accFail\} falha\(s\)/);
   // O catch da via Web incrementa runFailedCount (não runSentCount).
   const catchBlock = webFn[0].match(/\} catch \(err\) \{[\s\S]*?Falha ao publicar story[\s\S]*?\n        \}/);
   assert.ok(catchBlock);
@@ -1275,7 +1275,7 @@ test('via Web: "sem opção de Status" conta como FALHA — resumo nunca diz 1 s
     assert.equal(dispatcher.runSentCount, 0, 'nenhum sucesso quando o Web não expõe Status');
     assert.equal(dispatcher.runFailedCount, 1, 'falha contada como falha');
     assert.ok(
-      logs.some(l => /Resumo \[St WebSum · acc_story_websum\]: 0 sucesso, 1 falha\(s\)/.test(String(l.msg))),
+      logs.some(l => /Resumo \[St WebSum · acc_story_websum\]: 0 publicado\(s\), 1 falha\(s\)/.test(String(l.msg))),
       `resumo fiel esperado, logs: ${logs.map(l => l.msg).join(' | ')}`
     );
   } finally {
@@ -1567,6 +1567,11 @@ test('postStoryMessage comportamento: página fechada, sem Status e sucesso reto
   const happyPage = {
     isClosed: () => false,
     evaluate: async (fn, arg) => {
+      if (arg && typeof arg.probeSel === 'string') {
+        return { found: true, visible: true, editable: true, covered: false, rect: { w: 200, h: 40 } };
+      }
+      if (arg && typeof arg.readSel === 'string') return 'legenda digitada com sucesso';
+      if (arg && typeof arg.insSel === 'string') return { ok: true, readback: String(arg.txt || '').length };
       if (arg && typeof arg.sel === 'string') {
         return { visible: true, clickable: true, inNav: true, tag: 'BUTTON', aria: 'Status', testid: null };
       }
@@ -1802,4 +1807,218 @@ test('isolamento: falha forbidden na conta A NÃO impede a conta B', async () =>
   calls.forEach(c => { byAcc[c.accountId] = (byAcc[c.accountId] || 0) + 1; });
   assert.equal(byAcc.acc_A, 1, 'conta A tentou e falhou');
   assert.equal(byAcc.acc_B, 1, 'conta B publicou normalmente — isolamento por conta');
+});
+
+test('grupo presente nas DUAS sessões é mencionado por ambas — sem dono único', async () => {
+  const G_SHARED = '120363333333333333@g.us';
+  const calls = [];
+  const svc = {
+    getStatus: () => ({
+      available: true,
+      accounts: [
+        { accountId: 'acc_A', accountName: 'Conta A', status: 'Conectado', eligible: true },
+        { accountId: 'acc_B', accountName: 'Conta B', status: 'Conectado', eligible: true }
+      ]
+    }),
+    fetchGroups: async (accountId) => accountId === 'acc_A'
+      ? [{ jid: G_OWNED_A, name: 'Grupo da A' }, { jid: G_SHARED, name: 'Compartilhado' }]
+      : [{ jid: G_OWNED_B, name: 'Grupo da B' }, { jid: G_SHARED, name: 'Compartilhado' }],
+    publishStoryForGroup: async (accountId, payload) => {
+      calls.push({ accountId, payload });
+      return 3;
+    }
+  };
+  const { dispatcher } = makeDispatcher({
+    config: makeTwoAccountConfig([G_SHARED]),
+    storyService: svc
+  });
+  dispatcher.isRunning = true;
+  const ok = await dispatcher.publishStoriesViaBaileys({
+    storyMentionGroups: [G_SHARED],
+    salesMsgPick: { story: 'all' },
+    storyNativeStrict: true,
+    minContactDelay: 0, maxContactDelay: 0
+  });
+  assert.equal(ok, true);
+  assert.equal(calls.length, 2, 'as duas contas donas publicam');
+  for (const c of calls) assert.deepEqual(c.payload.groupJids, [G_SHARED]);
+});
+
+test('grupo selecionado ausente de TODAS as sessões não publica nada', async () => {
+  const G_GHOST = '120363999999999999@g.us';
+  const calls = [];
+  const { dispatcher, logs } = makeDispatcher({
+    config: makeTwoAccountConfig([G_GHOST]),
+    storyService: makeTwoSessionService(calls)
+  });
+  dispatcher.isRunning = true;
+  const ok = await dispatcher.publishStoriesViaBaileys({
+    storyMentionGroups: [G_GHOST],
+    salesMsgPick: { story: 'all' },
+    storyNativeStrict: true,
+    minContactDelay: 0, maxContactDelay: 0
+  });
+  assert.equal(ok, true);
+  assert.equal(calls.length, 0, 'nenhuma sessão publicou — grupo sem dono');
+  assert.ok(logs.some(l => /sem grupos resolvidos|publicação cancelada/i.test(l.msg || l.message || '')), 'cancelamento explícito registrado');
+});
+
+test('pré-voo registra menções resolvidas por conta antes do envio', async () => {
+  const calls = [];
+  const { dispatcher, logs } = makeDispatcher({
+    config: makeTwoAccountConfig([G_OWNED_A]),
+    storyService: makeTwoSessionService(calls)
+  });
+  dispatcher.isRunning = true;
+  await dispatcher.publishStoriesViaBaileys({
+    storyMentionGroups: [G_OWNED_A],
+    salesMsgPick: { story: 'all' },
+    storyNativeStrict: true,
+    minContactDelay: 0, maxContactDelay: 0
+  });
+  const preflight = logs.find(l => /Menções resolvidas por conta/.test(l.msg || l.message || ''));
+  assert.ok(preflight, 'linha de pré-voo por conta registrada');
+  assert.match(preflight.msg || preflight.message, /\[Conta A\]: 1 grupo/);
+  assert.ok(!/\[Conta B\]: [1-9]/.test(preflight.msg || preflight.message), 'Conta B não resolve nenhum grupo da seleção');
+});
+
+// ===== Pré-voo dryRun: payload exato sem nenhum envio =====
+
+function makeDryRunService(calls, opts = {}) {
+  const svc = {
+    lastStoryResult: null,
+    getStatus: () => ({
+      available: true,
+      accounts: [
+        { accountId: 'acc_A', accountName: 'Conta A', status: 'Conectado', eligible: true },
+        { accountId: 'acc_B', accountName: 'Conta B', status: 'Conectado', eligible: true }
+      ]
+    }),
+    fetchGroups: async (accountId) => accountId === 'acc_A'
+      ? [{ jid: G_OWNED_A, name: 'Grupo da A' }]
+      : [{ jid: G_OWNED_B, name: 'Grupo da B' }],
+    publishStoryForGroup: async (accountId, payload) => {
+      calls.push({ accountId, payload });
+      if (opts.failAccount === accountId) throw new Error('forbidden');
+      svc.lastStoryResult = {
+        state: 'dry_run',
+        operationId: 'op-dry',
+        payload: {
+          destination: 'status@broadcast',
+          statusMentions: payload.groupJids,
+          statusJidListCount: 7,
+          statusJidList: ['111@s.whatsapp.net'],
+          statusSetting: 'contacts',
+          media: payload.imagePath ? { path: payload.imagePath, kind: 'image' } : null,
+          caption: payload.text || null
+        },
+        privacyStatus: 'contacts',
+        audienceStats: { found: 6, pn: 5, lidOnly: 1, unresolved: 0, unnormalized: 0, dedupExcluded: 0 },
+        groupReport: [{ jid: payload.groupJids[0], status: 'ok', participants: 6, resolved: 6 }],
+        groupErrors: null
+      };
+      return 7;
+    }
+  };
+  return svc;
+}
+
+test('dryRun resolve menções por sessão SEM enviar — interseção estrita preservada', async () => {
+  const calls = [];
+  const { dispatcher } = makeDispatcher({
+    config: makeTwoAccountConfig([G_OWNED_A, G_OWNED_B]),
+    storyService: makeDryRunService(calls)
+  });
+  const res = await dispatcher.publishStoriesViaBaileys({
+    storyMentionGroups: [G_OWNED_A, G_OWNED_B],
+    salesMsgPick: { story: 'all' },
+    storyNativeStrict: true,
+    minContactDelay: 0, maxContactDelay: 0
+  }, { dryRun: true });
+  assert.equal(res.dryRun, true);
+  assert.equal(res.success, true);
+  assert.equal(calls.length, 2, 'uma chamada dryRun por sessão com grupos');
+  for (const c of calls) {
+    assert.equal(c.payload.dryRun, true, 'flag dryRun chega ao serviço');
+    assert.ok(/:dryrun$/.test(c.payload.operationId), 'semente de operação própria do pré-voo');
+    assert.equal(c.payload.strictAudience, true, 'strictAudience propagado');
+  }
+  const a = res.accounts.find(x => x.accountId === 'acc_A');
+  const b = res.accounts.find(x => x.accountId === 'acc_B');
+  assert.deepEqual(a.mentions, [G_OWNED_A], 'Conta A menciona só o grupo dela');
+  assert.deepEqual(b.mentions, [G_OWNED_B], 'Conta B menciona só o grupo dela');
+  assert.equal(a.state, 'dry_run');
+  assert.equal(a.statusJidListCount, 7);
+  assert.equal(a.statusSetting, 'contacts');
+});
+
+test('dryRun com grupo estrangeiro: conta sem grupo próprio não entra no relatório', async () => {
+  const calls = [];
+  const { dispatcher } = makeDispatcher({
+    config: makeTwoAccountConfig([G_OWNED_A]), // seleção só tem grupo da A
+    storyService: makeDryRunService(calls)
+  });
+  const res = await dispatcher.publishStoriesViaBaileys({
+    storyMentionGroups: [G_OWNED_A],
+    salesMsgPick: { story: 'all' },
+    storyNativeStrict: true,
+    minContactDelay: 0, maxContactDelay: 0
+  }, { dryRun: true });
+  assert.equal(calls.length, 1, 'só a conta dona do grupo gera pré-voo');
+  assert.equal(calls[0].accountId, 'acc_A');
+  assert.equal(res.accounts.length, 1);
+  assert.equal(res.accounts[0].accountId, 'acc_A');
+});
+
+test('dryRun falha de uma conta não derruba as demais e preserva erro granular', async () => {
+  const calls = [];
+  const { dispatcher } = makeDispatcher({
+    config: makeTwoAccountConfig([G_OWNED_A, G_OWNED_B]),
+    storyService: makeDryRunService(calls, { failAccount: 'acc_B' })
+  });
+  const res = await dispatcher.publishStoriesViaBaileys({
+    storyMentionGroups: [G_OWNED_A, G_OWNED_B],
+    salesMsgPick: { story: 'all' },
+    storyNativeStrict: true,
+    minContactDelay: 0, maxContactDelay: 0
+  }, { dryRun: true });
+  const a = res.accounts.find(x => x.accountId === 'acc_A');
+  const b = res.accounts.find(x => x.accountId === 'acc_B');
+  assert.equal(a.ok, true);
+  assert.equal(b.ok, false);
+  assert.match(b.error, /forbidden/);
+});
+
+// ===== Modo de operação: simulação nunca pode ser invisível =====
+
+test('UI expõe controle visível de Modo Simulação e faixa de modo global', () => {
+  // O bug auditado: simulationMode=true persistido em config.json sem
+  // nenhum controle na interface — o lote inteiro rodava dry-run e o
+  // resumo dizia "sucesso". Agora existe toggle + banner + hint.
+  assert.match(indexHtml, /id="simulationMode"/, 'toggle simulationMode no formulário de configurações');
+  assert.match(indexHtml, /Modo de Operação/, 'cartão Modo de Operação');
+  assert.match(indexHtml, /id="modeBanner"/, 'faixa global de modo');
+  assert.match(indexHtml, /id="modeBannerTitle"/);
+  assert.match(indexHtml, /id="modeBannerText"/);
+  // O gatherSettings persiste o valor DO TOGGLE — não mais um valor
+  // oculto herdado do config que ninguém via.
+  const gather = rendererSrc.match(/simulationMode:[^\n]+/);
+  assert.ok(gather, 'gatherSettings define simulationMode');
+  assert.match(gather[0], /simulationModeToggle/, 'simulationMode vem do toggle visível');
+  // Banner reflete os dois estados sem ambiguidade.
+  assert.match(rendererSrc, /MODO SIMULAÇÃO/);
+  assert.match(rendererSrc, /MODO PRODUÇÃO/);
+  assert.match(rendererSrc, /refreshOperationModeUI/);
+  // loadSettings hidrata o toggle a partir da config persistida.
+  assert.match(rendererSrc, /simulationModeToggle\.checked = !!settings\.simulationMode/);
+});
+
+test('contador de fila expõe simulações separadas das publicações', () => {
+  // "0/4 · 4 sim." nunca pode ser lido como "4/4 publicados".
+  const metric = rendererSrc.match(/function updateQueueMetric\(\) \{[\s\S]*?\n\}/);
+  assert.ok(metric);
+  assert.match(metric[0], /dispatcherState\.simulated/);
+  assert.match(metric[0], /simulationMode/);
+  // getProgress expõe o contador separado.
+  assert.match(dispatcherSrc, /simulated: this\.runSimCount/);
 });

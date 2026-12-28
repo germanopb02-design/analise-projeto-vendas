@@ -241,8 +241,9 @@ test('privacidade da conta é consultada e registrada (somente leitura)', async 
   s.sock = sock; s.status = 'Conectado';
   await s.publishStoryForGroup(baseParams());
   assert.strictEqual(s.lastStoryResult.privacyStatus, 'all');
-  // statusSetting configurado NÃO é alterado automaticamente.
-  assert.strictEqual(sock.lastCall.opts.statusSetting, 'contacts');
+  // 'all' não tem representação em VALID_STATUS_SETTINGS — o status_setting
+  // é OMITIDO (comportamento upstream), nunca declarado falso.
+  assert.strictEqual(sock.lastCall.opts.statusSetting, undefined);
 });
 
 test('timeout no envio do Status → status_uncertain bloqueia republicação por 24h', async () => {
@@ -349,15 +350,60 @@ test('estrito: grupo sem nenhum participante bloqueia', async () => {
   assert.strictEqual(calls.sendMessage, 0);
 });
 
-test('estrito: privacidade divergente do statusSetting bloqueia', async () => {
+test('estrito: privacidade all sem override publica com status_setting omitido', async () => {
+  // 'all' não existe no enum do <meta status_setting> — a declaração é
+  // omitida (upstream nunca envia o campo) e a audiência explícita
+  // statusJidList segue intacta. Antes este caso caía em PRIVACY_MISMATCH
+  // permanente porque 'all' jamais igualaria 'contacts'.
+  const s = makeService();
+  const { sock, calls } = fakeSock({ privacy: { status: 'all' } });
+  s.sock = sock; s.status = 'Conectado';
+  const count = await s.publishStoryForGroup(baseParams({ strictAudience: true }));
+  assert.strictEqual(calls.sendMessage, 1);
+  assert.strictEqual(sock.lastCall.opts.statusSetting, undefined, 'status_setting omitido para privacidade all');
+  assert.ok(Array.isArray(sock.lastCall.opts.statusMentions) && sock.lastCall.opts.statusMentions.length === 1);
+  assert.ok(sock.lastCall.opts.statusJidList.length >= 1);
+  assert.ok(count >= 1);
+});
+
+test('estrito: privacidade contacts declara status_setting contacts', async () => {
+  const s = makeService();
+  const { sock, calls } = fakeSock({ privacy: { status: 'contacts' } });
+  s.sock = sock; s.status = 'Conectado';
+  await s.publishStoryForGroup(baseParams({ strictAudience: true }));
+  assert.strictEqual(calls.sendMessage, 1);
+  assert.strictEqual(sock.lastCall.opts.statusSetting, 'contacts');
+});
+
+test('estrito: override explícito divergente da privacidade real bloqueia', async () => {
+  const s = makeService();
+  const { sock, calls } = fakeSock({ privacy: { status: 'contacts' } });
+  s.sock = sock; s.status = 'Conectado';
+  await assert.rejects(
+    s.publishStoryForGroup(baseParams({ strictAudience: true, statusSetting: 'allowlist' })),
+    /PRIVACY|diverge|pré-voo/
+  );
+  assert.strictEqual(calls.sendMessage, 0);
+});
+
+test('estrito: override explícito não verificável (privacidade all) bloqueia', async () => {
   const s = makeService();
   const { sock, calls } = fakeSock({ privacy: { status: 'all' } });
   s.sock = sock; s.status = 'Conectado';
   await assert.rejects(
-    s.publishStoryForGroup(baseParams({ strictAudience: true })),
-    /STRICT_PREFLIGHT|diverge|privacidade/
+    s.publishStoryForGroup(baseParams({ strictAudience: true, statusSetting: 'contacts' })),
+    /não verificável|diverge|pré-voo/
   );
   assert.strictEqual(calls.sendMessage, 0);
+});
+
+test('estrito: override explícito igual ao mapeado publica', async () => {
+  const s = makeService();
+  const { sock, calls } = fakeSock({ privacy: { status: 'contacts' } });
+  s.sock = sock; s.status = 'Conectado';
+  await s.publishStoryForGroup(baseParams({ strictAudience: true, statusSetting: 'contacts' }));
+  assert.strictEqual(calls.sendMessage, 1);
+  assert.strictEqual(sock.lastCall.opts.statusSetting, 'contacts');
 });
 
 test('estrito: privacidade desconhecida bloqueia', async () => {
@@ -744,8 +790,10 @@ test('PRIVACY_MISMATCH e PRIVACY_UNKNOWN têm códigos distintos', async () => {
   const s1 = makeService();
   const { sock: sock1 } = fakeSock({ privacy: { status: 'all' } });
   s1.sock = sock1; s1.status = 'Conectado';
+  // 'all' sozinho não é mais mismatch (declaração omitida); mismatch exige
+  // override explícito que a privacidade real não consegue verificar.
   await assert.rejects(
-    s1.publishStoryForGroup(baseParams({ strictAudience: true })),
+    s1.publishStoryForGroup(baseParams({ strictAudience: true, statusSetting: 'contacts' })),
     (e) => { assert.strictEqual(e.code, 'PRIVACY_MISMATCH'); return true; }
   );
   // accountId diferente: o cache de privacidade é por conta — reutilizar
@@ -831,4 +879,122 @@ test('sem evidência PN↔LID, os dois JIDs permanecem na audiência', async () 
   const audience = sock.lastCall.opts.statusJidList;
   assert.ok(audience.includes('5511999999999@s.whatsapp.net'));
   assert.ok(audience.includes('999888777@lid'), 'sem prova de equivalência, LID não é removido');
+});
+
+
+// ===== Privacidade: settings.update, force fetch e isolamento por conta =====
+
+test('settings.update statusPrivacy atualiza o cache da conta e persiste', () => {
+  const s = makeService();
+  s._onSettingsUpdate({ setting: 'statusPrivacy', value: 'all' });
+  assert.strictEqual(s.privacyStatus, 'all');
+  assert.ok(s.privacyAt > 0);
+  const persisted = JSON.parse(fs.readFileSync(path.join(process.env.WHATSAPP_MULTI_DATA_DIR, 'story-privacy.json'), 'utf8'));
+  assert.strictEqual(persisted.acc_ops.status, 'all', 'valor persistido por accountId');
+  // Outros settings são ignorados — nunca tocam a privacidade.
+  s._onSettingsUpdate({ setting: 'locale', value: 'pt_BR' });
+  s._onSettingsUpdate({ setting: 'timeFormat', value: '12h' });
+  assert.strictEqual(s.privacyStatus, 'all');
+  // Mesmo valor não regrava.
+  s._onSettingsUpdate({ setting: 'statusPrivacy', value: 'all' });
+  assert.strictEqual(s.privacyStatus, 'all');
+});
+
+test('settings.update de uma conta não contamina outra (isolamento)', () => {
+  const dirA = fs.mkdtempSync(path.join(os.tmpdir(), 'storyv7-privA-'));
+  const dirB = fs.mkdtempSync(path.join(os.tmpdir(), 'storyv7-privB-'));
+  const a = new StoryBaileysV7Service(() => {}, () => {}, { accountId: 'acc_A', accountName: 'A', authDir: dirA });
+  const b = new StoryBaileysV7Service(() => {}, () => {}, { accountId: 'acc_B', accountName: 'B', authDir: dirB });
+  a._onSettingsUpdate({ setting: 'statusPrivacy', value: 'contacts' });
+  b._onSettingsUpdate({ setting: 'statusPrivacy', value: 'all' });
+  assert.strictEqual(a.privacyStatus, 'contacts');
+  assert.strictEqual(b.privacyStatus, 'all');
+  const persisted = JSON.parse(fs.readFileSync(path.join(process.env.WHATSAPP_MULTI_DATA_DIR, 'story-privacy.json'), 'utf8'));
+  assert.strictEqual(persisted.acc_A.status, 'contacts');
+  assert.strictEqual(persisted.acc_B.status, 'all');
+});
+
+test('fetchStatusPrivacy força releitura (sem cache do socket)', async () => {
+  const s = makeService();
+  let forced = null;
+  s.sock = { fetchPrivacySettings: async (f) => { forced = f; return { status: 'all' }; } };
+  s.status = 'Conectado';
+  const v = await s.fetchStatusPrivacy();
+  assert.strictEqual(v, 'all');
+  assert.strictEqual(forced, true, 'fetchPrivacySettings chamado com force=true');
+  assert.strictEqual(s.privacyStatus, 'all');
+});
+
+test('estrito: privacidade contacts_blacklist omite status_setting e publica', async () => {
+  // Outro valor real sem representação no enum do <meta> — mesma regra
+  // do 'all': omite a declaração, mantém menções e audiência explícita.
+  const s = makeService();
+  const { sock, calls } = fakeSock({ privacy: { status: 'contacts_blacklist' } });
+  s.sock = sock; s.status = 'Conectado';
+  await s.publishStoryForGroup(baseParams({ strictAudience: true }));
+  assert.strictEqual(calls.sendMessage, 1);
+  assert.strictEqual(sock.lastCall.opts.statusSetting, undefined);
+});
+
+// ===== Estados canônicos: story e notice são resultados SEPARADOS =====
+
+const { deriveStoryOpState, storyOpsForAccount } = require('../src/services/storyBaileysV7Service');
+
+test('deriveStoryOpState separa publicação do Story e da notice', () => {
+  // Story publicado mas notices falharam: story=published, notice=failed —
+  // um resultado nunca apaga o outro.
+  const partial = deriveStoryOpState({ stage: 'notices_failed', statusId: 'S1' });
+  assert.equal(partial.story, 'published');
+  assert.equal(partial.notice, 'failed');
+  assert.equal(partial.state, 'failed');
+  // Dry-run nunca vira publicação.
+  const dry = deriveStoryOpState({ stage: 'dry_run' });
+  assert.equal(dry.story, 'dry_run_success');
+  assert.equal(dry.notice, 'not_applicable');
+  assert.equal(dry.state, 'dry_run_success');
+  // Em andamento.
+  assert.equal(deriveStoryOpState({ stage: 'status_sending' }).state, 'publishing');
+  assert.equal(deriveStoryOpState({ stage: 'preparing' }).state, 'preflight');
+  assert.equal(deriveStoryOpState(null).state, 'pending');
+  // Status incerto = bloqueado (republicação proibida por 24h).
+  assert.equal(deriveStoryOpState({ stage: 'status_uncertain' }).state, 'blocked');
+});
+
+test('receipts promovem notice_sent → notice_delivered → notice_read', () => {
+  const base = { stage: 'completed', statusId: 'S1' };
+  assert.equal(deriveStoryOpState(base).state, 'visual_confirmation_pending');
+  const del = deriveStoryOpState({
+    ...base,
+    receiptStatus: { notices: { N1: { delivered: 3, read: 0 }, N2: { delivered: 1, read: 0 } } }
+  });
+  assert.equal(del.notice, 'notice_delivered');
+  assert.equal(del.state, 'notice_delivered');
+  const read = deriveStoryOpState({
+    ...base,
+    receiptStatus: { notices: { N1: { delivered: 3, read: 2 }, N2: { delivered: 1, read: 1 } } }
+  });
+  assert.equal(read.notice, 'notice_read');
+  assert.equal(read.state, 'notice_read');
+  // Confirmação visual continua pendente mesmo com receipts — campos
+  // independentes, nenhum presume o outro.
+  assert.equal(read.visual, 'pending');
+});
+
+test('storyOpsForAccount expõe estados canônicos persistidos', () => {
+  const opsFile = path.join(process.env.WHATSAPP_MULTI_DATA_DIR, 'story-ops.json');
+  fs.writeFileSync(opsFile, JSON.stringify({
+    opA: { opId: 'opA', accountId: 'accX', stage: 'completed', statusId: 'S1',
+      notices: [], updatedAt: 2,
+      receiptStatus: { notices: { N1: { delivered: 5, read: 0 } } } },
+    opB: { opId: 'opB', accountId: 'accX', stage: 'dry_run', updatedAt: 1 }
+  }));
+  const list = storyOpsForAccount('accX', 10);
+  assert.equal(list.length, 2);
+  const a = list.find(o => o.opId === 'opA');
+  assert.equal(a.state, 'notice_delivered');
+  assert.equal(a.storyState, 'published');
+  assert.equal(a.noticeState, 'notice_delivered');
+  const b = list.find(o => o.opId === 'opB');
+  assert.equal(b.state, 'dry_run_success');
+  assert.equal(b.noticeState, 'not_applicable');
 });

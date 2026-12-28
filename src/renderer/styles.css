@@ -5897,3 +5897,23 @@ textarea.input::placeholder {
   text-overflow: ellipsis;
   max-width: 340px;
 }
+
+/* Faixa de modo de operação — simulação nunca se disfarça de produção */
+.mode-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 16px;
+  font-size: 13px;
+  border-bottom: 1px solid var(--border);
+  background: var(--warning-soft, rgba(240, 180, 90, 0.10));
+  color: var(--warning, #f0b45a);
+}
+.mode-banner.mode-production {
+  background: var(--success-soft, rgba(16, 185, 129, 0.10));
+  color: var(--success, #10b981);
+}
+.mode-banner strong { letter-spacing: 0.04em; }
+#operationModeCard.is-simulation {
+  border-color: var(--warning-border, rgba(240, 180, 90, 0.35));
+}

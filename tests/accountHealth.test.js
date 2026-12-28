@@ -48,3 +48,25 @@ test('métricas persistem entre reloads do estado', () => {
   accountHealth._resetForTests();
   assert.equal(accountHealth.summary('acc_h3').total, 1, 'evento deve sobreviver ao reload');
 });
+
+test('record com detail guarda o motivo e recent() expõe tipo+motivo', () => {
+  accountHealth.record('acc_h4', 'disconnect', 'sem resposta do WhatsApp ~45s (20 misses)');
+  accountHealth.record('acc_h4', 'reload', 'recuperação de desconexão');
+  accountHealth.record('acc_h4', 'hang'); // legado: sem detail → timestamp puro
+  const s = accountHealth.summary('acc_h4');
+  assert.equal(s.total, 3);
+  const ev = accountHealth.recent('acc_h4', 10);
+  assert.equal(ev.length, 3);
+  assert.equal(ev[0].detail, 'sem resposta do WhatsApp ~45s (20 misses)');
+  assert.equal(ev[0].kind, 'disconnect');
+  assert.equal(ev[1].kind, 'reload');
+  assert.equal(ev[2].kind, null, 'entrada legada sem kind vira registro normalizado');
+  assert.ok(ev.every(e => e.t > 0));
+});
+
+test('detail sobrevive a reload do estado e summary segue compatível', () => {
+  accountHealth.record('acc_h5', 'crash', 'renderer crash');
+  accountHealth._resetForTests();
+  assert.equal(accountHealth.summary('acc_h5').total, 1);
+  assert.equal(accountHealth.recent('acc_h5', 5)[0].detail, 'renderer crash');
+});

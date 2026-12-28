@@ -72,6 +72,12 @@
       </div>
     </header>
 
+    <!-- Faixa de modo: SIMULAÇÃO nunca pode parecer produção -->
+    <div id="modeBanner" class="mode-banner" role="status" hidden>
+      <strong id="modeBannerTitle">MODO SIMULAÇÃO</strong>
+      <span id="modeBannerText">Nenhum envio, Story ou notice será transmitido — apenas resoluções dry-run. Desligue em Configurações → Modo de Operação para publicar de verdade.</span>
+    </div>
+
     <!-- Tabs -->
     <nav class="tabs">
       <button class="tab active" data-tab="conversations" type="button">
@@ -547,6 +553,20 @@
           </div>
 
           <div class="settings-grid">
+            <div class="card settings-card" id="operationModeCard">
+              <div class="card-head">
+                <h3>Modo de Operação</h3>
+                <p>Define se as rotinas transmitem mensagens reais ou apenas simulam. Afeta fila de envios, aquecimento e publicação de Stories.</p>
+              </div>
+              <label class="account-rotation" style="margin-bottom:10px">
+                <span class="switch">
+                  <input type="checkbox" id="simulationMode">
+                  <span class="slider"></span>
+                </span>
+                <span><strong>Modo Simulação</strong><small id="simulationModeHint">DESLIGADO = produção: envios reais autorizados. LIGADO = nada é transmitido (dry-run).</small></span>
+              </label>
+            </div>
+
             <div class="card settings-card">
               <div class="card-head">
                 <h3>Simulação de Digitação</h3>

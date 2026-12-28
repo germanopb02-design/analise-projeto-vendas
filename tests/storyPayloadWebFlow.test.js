@@ -52,6 +52,15 @@ function makePage(opts = {}) {
     waitForSelector: async () => genericEl,
     waitForEvent: async () => (opts.chooser ? { setFiles: async (p) => { calls.setFiles.push(p); } } : null),
     evaluate: async (fn, arg) => {
+      // Sonda de editabilidade do editor de Status (chave probeSel).
+      if (arg && typeof arg.probeSel === 'string') {
+        if (opts.noEditor) return { found: false };
+        return { found: true, visible: true, editable: true, covered: false, rect: { w: 200, h: 40 } };
+      }
+      // Readback do texto digitado (chave readSel) e fallback execCommand
+      // (chave insSel) — o composer mockado "aceita" a digitação.
+      if (arg && typeof arg.readSel === 'string') return opts.editorText != null ? opts.editorText : 'legenda digitada com sucesso';
+      if (arg && typeof arg.insSel === 'string') return { ok: true, readback: String(arg.txt || '').length };
       if (arg && typeof arg.sel === 'string') {
         return { visible: true, clickable: true, inNav: true, tag: 'BUTTON', aria: 'Status', testid: null };
       }
