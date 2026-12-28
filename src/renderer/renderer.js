@@ -237,6 +237,8 @@ const groupMsgRefSelect = document.getElementById('groupMsgRefSelect');
 const salesStoryGroupsCard = document.getElementById('salesStoryGroupsCard');
 const storyGroupsAll = document.getElementById('storyGroupsAll');
 const storyGroupsList = document.getElementById('storyGroupsList');
+const storyMentionContactsInput = document.getElementById('storyMentionContactsInput');
+const storyMentionContactsMeta = document.getElementById('storyMentionContactsMeta');
 const storyBaileysBadge = document.getElementById('storyBaileysBadge');
 const storyBlockedBar = document.getElementById('storyBlockedBar');
 const storyPanelSummary = document.getElementById('storyPanelSummary');
@@ -850,10 +852,10 @@ if (storyGroupsAll) {
     // por Status — "Todos" com mais de 5 grupos seria rejeitado pelo
     // servidor ou perderia menções. Bloqueia já na seleção.
     if (storyGroupsAll.checked) {
-      const total = storyMentionGroupEntries().length;
+      const total = storyMentionGroupEntries().length + (storyMentionContacts || []).length;
       if (total > 5) {
         storyGroupsAll.checked = false;
-        appendLog({ message: `[Vendas] "Todos os grupos" selecionaria ${total} grupos — o limite de menção nativa é 5 por Status. Selecione no máximo 5 grupos manualmente.`, type: 'warn' });
+        appendLog({ message: `[Vendas] "Todos os grupos" + contatos selecionaria ${total} alvos de menção — o limite de menção nativa é 5 por Status (compartilhado entre grupos e contatos). Ajuste a seleção.`, type: 'warn' });
         return;
       }
     }
@@ -861,6 +863,22 @@ if (storyGroupsAll) {
     scheduleSettingsSave();
     renderStoryGroupsPicker();
     appendLog({ message: `[Vendas] Menção de grupos no Story: ${storyMentionGroups === 'all' ? 'todos os grupos ativos' : 'seleção manual'}.`, type: 'info' });
+  });
+}
+// Contatos de menção nativa: um JID/telefone por linha. Normaliza na
+// hora — só JIDs canônicos (@s.whatsapp.net/@lid) são persistidos; o
+// limite de 5 alvos é compartilhado com os grupos (aviso no picker).
+if (storyMentionContactsInput) {
+  storyMentionContactsInput.addEventListener('input', () => {
+    storyMentionContacts = normalizeStoryMentionContacts(storyMentionContactsInput.value);
+    if (storyMentionContactsMeta) {
+      const total = (storyMentionGroups === 'all' ? storyMentionGroupEntries().length : (Array.isArray(storyMentionGroups) ? storyMentionGroups.length : 0)) + storyMentionContacts.length;
+      storyMentionContactsMeta.textContent = storyMentionContacts.length
+        ? `${storyMentionContacts.length} contato(s) válido(s) — grupos + contatos: ${total}/5 alvos de menção por Status.`
+        : 'Nenhum contato válido — deixe em branco para não mencionar contatos.';
+      storyMentionContactsMeta.style.color = total > 5 ? 'var(--warn,#b45309)' : '';
+    }
+    scheduleSettingsSave();
   });
 }
 // Ações por conta de divulgação: delegação única no container — cada
@@ -2185,6 +2203,32 @@ function normalizeStoryMentionGroups(raw) {
   return 'all';
 }
 
+// Contatos de menção nativa em Status: telefone (8-15 dígitos), JID PN
+// (@s.whatsapp.net/@c.us) ou LID (@lid). Retorna JIDs canônicos; entradas
+// inválidas/grupos/broadcast são descartadas — o serviço revalida e o
+// dispatcher normaliza de novo antes do socket (defesa em profundidade).
+function normalizeStoryMentionContacts(raw) {
+  const list = Array.isArray(raw) ? raw : (typeof raw === 'string' ? raw.split(/[\n,;]+/) : []);
+  const out = new Set();
+  for (const item of list) {
+    const s = String(item || '').trim();
+    if (!s) continue;
+    const pn = s.match(/^(\d{5,15})@s\.whatsapp\.net$/i);
+    const cus = s.match(/^(\d{5,15})@c\.us$/i);
+    const lid = s.match(/^(\d{4,32})@lid$/i);
+    const digits = s.replace(/\D/g, '');
+    let jid = null;
+    if (pn) jid = `${pn[1]}@s.whatsapp.net`;
+    else if (cus) jid = `${cus[1]}@s.whatsapp.net`;
+    else if (lid) jid = `${lid[1]}@lid`;
+    else if (/^\+?[\d\s()-]{8,20}$/.test(s) && digits.length >= 8 && digits.length <= 15) jid = `${digits}@s.whatsapp.net`;
+    if (jid) out.add(jid);
+  }
+  return [...out];
+}
+
+let storyMentionContacts = [];
+
 function storyMentionGroupEntries() {
   // Prefere os grupos reais das sessões Baileys conectadas (menção nativa,
   // união por JID); cai para os grupos configurados quando nenhuma
@@ -2503,10 +2547,14 @@ function renderStoryGroupsPicker() {
   // usuário ajustar, e o dispatcher recusaria a publicação de qualquer
   // forma (validação no backend também).
   const selCount = isAll ? entries.length : (Array.isArray(storyMentionGroups) ? storyMentionGroups.length : 0);
-  const overLimit = selCount > 5;
+  // O teto de 5 alvos de menção é COMPARTILHADO entre grupos e contatos
+  // (statusMentions) — a UI avisa o total combinado, não só grupos.
+  const contactCount = (storyMentionContacts || []).length;
+  const totalMentions = selCount + contactCount;
+  const overLimit = totalMentions > 5;
   const pickerMeta = overLimit
-    ? `<div class="field-meta" style="margin-bottom:6px;color:var(--warn,#b45309)"><strong>Atenção:</strong> "Todos os grupos" resolve ${selCount} grupos — o WhatsApp permite <strong>no máximo 5 menções por Status</strong>. A publicação será bloqueada até você desmarcar "Todos" e escolher até 5 grupos manualmente.</div>`
-    : `<div class="field-meta" style="margin-bottom:6px">Menção nativa de Status: ${selCount}/5 grupos selecionados — o WhatsApp permite no máximo 5 grupos por publicação.</div>`;
+    ? `<div class="field-meta" style="margin-bottom:6px;color:var(--warn,#b45309)"><strong>Atenção:</strong> seleção resolve ${totalMentions} alvos de menção (${selCount} grupo(s) + ${contactCount} contato(s)) — o WhatsApp permite <strong>no máximo 5 por Status</strong>. A publicação será bloqueada até ajustar a seleção.</div>`
+    : `<div class="field-meta" style="margin-bottom:6px">Menção nativa de Status: ${selCount} grupo(s) + ${contactCount} contato(s) = ${totalMentions}/5 alvos por publicação.</div>`;
 
   storyGroupsList.innerHTML = (entries.length
     ? pickerMeta + entries.map(g => `
@@ -2522,12 +2570,14 @@ function renderStoryGroupsPicker() {
   storyGroupsList.querySelectorAll('input[data-jid]').forEach(cb => {
     cb.addEventListener('change', () => {
       const jids = Array.from(storyGroupsList.querySelectorAll('input[data-jid]:checked')).map(i => i.dataset.jid);
-      // Menção nativa limitada a 5 grupos por Status (statusMentions) —
-      // reverte a marcação que estourou o limite em vez de publicar
-      // com menções perdidas.
-      if (jids.length > 5) {
+      // Menção nativa limitada a 5 alvos por Status (statusMentions) —
+      // o teto é compartilhado com contatos: grupos marcados + contatos
+      // configurados não podem passar de 5. Reverte a marcação que
+      // estourou o limite em vez de publicar com menções perdidas.
+      const contactsNow = (storyMentionContacts || []).length;
+      if (jids.length + contactsNow > 5) {
         cb.checked = !cb.checked;
-        appendLog({ message: `[Vendas] Limite de menção nativa: no máximo 5 grupos por Status — a seleção foi mantida em ${jids.length - 1}.`, type: 'warn' });
+        appendLog({ message: `[Vendas] Limite de menção nativa: no máximo 5 alvos por Status (grupos + contatos) — a seleção foi mantida em ${jids.length - 1} grupo(s) + ${contactsNow} contato(s).`, type: 'warn' });
         return;
       }
       storyMentionGroups = jids;
@@ -4053,6 +4103,7 @@ function collectSettings() {
     campaignTargets,
     salesMsgPick,
     storyMentionGroups,
+    storyMentionContacts,
     consoleMinimized,
     theme: currentTheme,
     // Modo de operação vem do toggle visível — nunca mais de um valor
@@ -4226,6 +4277,13 @@ function loadSettings(settings) {
   salesMsgPick = salesMsgPickNormalize(settings.salesMsgPick);
   salesMsgFilter = 'auto';
   storyMentionGroups = normalizeStoryMentionGroups(settings.storyMentionGroups);
+  storyMentionContacts = normalizeStoryMentionContacts(settings.storyMentionContacts);
+  if (storyMentionContactsInput) storyMentionContactsInput.value = storyMentionContacts.join('\n');
+  if (storyMentionContactsMeta) {
+    storyMentionContactsMeta.textContent = storyMentionContacts.length
+      ? `${storyMentionContacts.length} contato(s) configurado(s).`
+      : '';
+  }
   updateSalesTargetsUI();
   applySpamContextUI();
   renderSalesMsgPicker();

@@ -1526,11 +1526,13 @@ class StoryBaileysV7Service {
       // tipo de notice por alvo. Contatos entram na audiência como
       // pseudo-lista mais abaixo (sem isso o contato receberia a notice
       // mas não necessariamente o Status — a menção nativa pressupõe
-      // que o alvo veja o Story).
-      const contactJids = isDiagPlain ? [] : [...new Set(
+      // que o alvo veja o Story). diagMode isola a variável do grupo —
+      // QUALQUER modo de diagnóstico desliga contatos para o payload ser
+      // fiel ao que está sendo testado.
+      const contactJids = String(diagMode || '') ? [] : [...new Set(
         (Array.isArray(rawContactJids) ? rawContactJids : [])
           .map(j => String(j || '').trim())
-          .filter(j => /@s\.whatsapp\.net$/.test(j) || (/^[^@\s]+@lid$/.test(j)))
+          .filter(j => /^\d+@s\.whatsapp\.net$/.test(j) || /^\d+@lid$/.test(j))
       )];
       // statusMentions aceita no máximo MAX_STATUS_MENTIONS alvos no
       // total (grupos + contatos) — o servidor rejeita acima disso.
@@ -1658,7 +1660,7 @@ class StoryBaileysV7Service {
       // Regra de integridade: com menção nativa, ZERO grupos resolvidos
       // = audiência não construível — aborta ANTES de publicar (o
       // Status chegaria a ninguém ou a uma audiência errada).
-      if (mentionJids.length && audienceGroups.length && groupsOk === 0) {
+      if (mentionJids.length && audienceGroups.length && groupsOk === 0 && contactJids.length === 0) {
         const err = new Error(`Audiência não resolvida: nenhum dos ${audienceGroups.length} grupo(s) teve participantes obtidos — publicação abortada antes do envio.`);
         err.code = 'AUDIENCE_UNRESOLVED';
         err.groupErrors = groupErrors;
@@ -1691,6 +1693,10 @@ class StoryBaileysV7Service {
       // Participantes excluídos pela dedup/truncamento — contados, não
       // escondidos: audienceTotal - audience.length.
       audienceStats.dedupExcluded = Math.max(0, audienceTotal - audience.length);
+      // Contatos mencionados são audiência por si só — o modo estrito
+      // não pode exigir "participantes de grupo" quando a operação é
+      // somente de contatos (found conta só o detalhe dos grupos).
+      audienceStats.contacts = contactJids.length;
       const truncated = audienceTotal > audience.length;
       // Modo ESTRITO (teste de menção nativa): audiência incompleta
       // BLOQUEIA a publicação antes de qualquer envio — nada de Status
@@ -1704,7 +1710,7 @@ class StoryBaileysV7Service {
         if (audienceStats.unnormalized > 0) reasons.push(`${audienceStats.unnormalized} participante(s) com JID não normalizável`);
         if (truncated) reasons.push(`audiência truncada de ${audienceTotal} para ${this.statusJidListMax} destinatário(s)`);
         if (!audience.length) reasons.push('audiência final vazia');
-        if (audienceStats.found === 0) reasons.push('nenhum participante encontrado nos grupos mencionados');
+        if (audienceStats.found === 0 && contactJids.length === 0) reasons.push('nenhum participante encontrado nos grupos mencionados');
         if (reasons.length) {
           const err = new Error(`Audiência incompleta — publicação BLOQUEADA antes do envio: ${reasons.join('; ')}.`);
           err.code = 'AUDIENCE_INCOMPLETE';

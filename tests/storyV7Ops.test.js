@@ -1003,13 +1003,12 @@ test('storyOpsForAccount expõe estados canônicos persistidos', () => {
   assert.equal(b.noticeState, 'not_applicable');
 });
 
-
-// -- Men��es de CONTATO (statusMentionMessage) ---------------------
+// ── Menções de CONTATO (statusMentionMessage) ─────────────────────
 // O protocolo v7 ramifica o tipo de notice por alvo: grupos recebem
-// groupStatusMentionMessage, usu�rios statusMentionMessage. O servi�o
-// aceita contactJids (PN/LID) sem mistur�-los com grupos na audi�ncia.
+// groupStatusMentionMessage, usuários statusMentionMessage. O serviço
+// aceita contactJids (PN/LID) sem misturá-los com grupos na audiência.
 
-test('contactJids entram em statusMentions e geram notice pr�pria', async () => {
+test('contactJids entram em statusMentions e geram notice própria', async () => {
   const s = makeService();
   const { sock } = fakeSock();
   s.sock = sock; s.status = 'Conectado';
@@ -1019,14 +1018,14 @@ test('contactJids entram em statusMentions e geram notice pr�pria', async () => 
   assert.ok(opts.statusMentions.includes(G1), 'grupo permanece em statusMentions');
   assert.ok(opts.statusMentions.includes(CONTACT), 'contato entra em statusMentions');
   assert.strictEqual(opts.statusMentions.length, 2);
-  // Audi�ncia = grupos + contato (pseudo-lista) � o contato precisa
-  // receber o Status, n�o s� a notice.
-  assert.ok(opts.statusJidList.includes(CONTACT), 'contato inclu�do na audi�ncia');
+  // Audiência = grupos + contato (pseudo-lista) — o contato precisa
+  // receber o Status, não só a notice.
+  assert.ok(opts.statusJidList.includes(CONTACT), 'contato incluído na audiência');
   const op = s._opLoad(s.lastStoryResult.operationId);
   assert.deepStrictEqual(op.contactJids, [CONTACT]);
 });
 
-test('contactJids inv�lidos s�o filtrados � nunca chegam ao socket', async () => {
+test('contactJids inválidos são filtrados — nunca chegam ao socket', async () => {
   const s = makeService();
   const { sock } = fakeSock();
   s.sock = sock; s.status = 'Conectado';
@@ -1034,12 +1033,12 @@ test('contactJids inv�lidos s�o filtrados � nunca chegam ao socket', async () =>
     contactJids: ['12345', 'grupo@newsletter', '5511@broadcast', '@lid']
   }));
   const opts = sock.lastCall.opts;
-  assert.deepStrictEqual(opts.statusMentions, [G1], 'somente o grupo v�lido');
+  assert.deepStrictEqual(opts.statusMentions, [G1], 'somente o grupo válido');
   const op = s._opLoad(s.lastStoryResult.operationId);
   assert.deepStrictEqual(op.contactJids, []);
 });
 
-test('limite de 5 alvos de men��o conta grupos + contatos', async () => {
+test('limite de 5 alvos de menção conta grupos + contatos', async () => {
   const s = makeService();
   const { sock } = fakeSock();
   s.sock = sock; s.status = 'Conectado';
@@ -1059,28 +1058,127 @@ test('contactJids aparecem no payload do dry-run sem transmitir', async () => {
   s.sock = sock; s.status = 'Conectado';
   const CONTACT = '551188877766@s.whatsapp.net';
   await s.publishStoryForGroup(baseParams({ contactJids: [CONTACT], dryRun: true }));
-  assert.strictEqual(calls.sendMessage, 0, 'dry-run n�o transmite');
+  assert.strictEqual(calls.sendMessage, 0, 'dry-run não transmite');
   const op = s._opLoad(s.lastStoryResult.operationId);
   assert.ok(op.payload.statusMentions.includes(CONTACT));
 });
 
 
-test('contactJids fazem parte da identidade da opera��o (sem colis�o com op completed)', async () => {
+test('contactJids fazem parte da identidade da operação (sem colisão com op completed)', async () => {
   const s = makeService();
   const { sock } = fakeSock();
   s.sock = sock; s.status = 'Conectado';
-  // Mesma m�dia/grupos/opera��o, contatos diferentes ? opIds diferentes:
+  // Mesma mídia/grupos/operação, contatos diferentes → opIds diferentes:
   // sem isso a segunda chamada retornaria idempotente a op 'completed'
   // da primeira e o novo contato NUNCA receberia a notice.
   await s.publishStoryForGroup(baseParams({ contactJids: ['5511111111111@s.whatsapp.net'] }));
   const opIdA = s.lastStoryResult.operationId;
   await s.publishStoryForGroup(baseParams({ contactJids: ['5522222222222@s.whatsapp.net'] }));
   const opIdB = s.lastStoryResult.operationId;
-  assert.notStrictEqual(opIdA, opIdB, 'contatos diferentes = opera��es diferentes');
-  // E sem contatos o opId n�o muda em rela��o a chamadas id�nticas
+  assert.notStrictEqual(opIdA, opIdB, 'contatos diferentes = operações diferentes');
+  // E sem contatos o opId não muda em relação a chamadas idênticas
   // (retrocompatibilidade do fingerprint com story-ops.json antigo).
   await s.publishStoryForGroup(baseParams());
   const opIdC = s.lastStoryResult.operationId;
   await s.publishStoryForGroup(baseParams());
   assert.strictEqual(s.lastStoryResult.operationId, opIdC);
+});
+
+
+// ── Modo estrito com contatos + integração ─────────────────────────
+
+test('operação SOMENTE com contatos passa no modo estrito (found=0 não bloqueia)', async () => {
+  const s = makeService();
+  let metaCalls = 0;
+  const { sock } = fakeSock();
+  sock.groupMetadata = async () => { metaCalls++; return { id: 'x', participants: [] }; };
+  s.sock = sock; s.status = 'Conectado';
+  const CONTACT = '5511999887766@s.whatsapp.net';
+  await s.publishStoryForGroup({
+    groupJids: [], contactJids: [CONTACT], imagePath: null, text: 'só contato',
+    operationId: 'acc_ops:contactonly', strictAudience: true
+  });
+  assert.strictEqual(s.lastStoryResult.state, 'published');
+  assert.strictEqual(metaCalls, 0, 'nenhuma consulta de grupo — operação só de contatos');
+  const opts = sock.lastCall.opts;
+  assert.deepStrictEqual(opts.statusMentions, [CONTACT]);
+  assert.ok(opts.statusJidList.includes(CONTACT), 'contato na audiência');
+  assert.ok(opts.statusJidList.length >= 2, 'contato + conta dona');
+});
+
+test('contato + grupo: statusMentions combina os dois tipos de alvo', async () => {
+  const s = makeService();
+  const { sock } = fakeSock();
+  s.sock = sock; s.status = 'Conectado';
+  const CONTACT = '551188877766@lid';
+  await s.publishStoryForGroup(baseParams({ contactJids: [CONTACT] }));
+  const opts = sock.lastCall.opts;
+  assert.strictEqual(opts.statusMentions.length, 2);
+  assert.ok(opts.statusMentions.includes(G1) && opts.statusMentions.includes(CONTACT));
+});
+
+test('contactJids duplicados e inválidos não duplicam nem vazam', async () => {
+  const s = makeService();
+  const { sock } = fakeSock();
+  s.sock = sock; s.status = 'Conectado';
+  const C = '5511999887766@s.whatsapp.net';
+  await s.publishStoryForGroup(baseParams({
+    contactJids: [C, C, '11999887766', 'x@g.us', 'a@broadcast', '', '  ']
+  }));
+  const opts = sock.lastCall.opts;
+  assert.strictEqual(opts.statusMentions.filter(j => j === C).length, 1, 'dedup');
+  // 'x@g.us' e 'a@broadcast' passados como contactJids NÃO podem entrar —
+  // contato inválido é descartado, nunca vira alvo de menção.
+  assert.ok(!opts.statusMentions.includes('x@g.us'), 'grupo rejeitado como contato');
+  assert.ok(!opts.statusMentions.includes('a@broadcast'), 'broadcast rejeitado');
+  const op = s._opLoad(s.lastStoryResult.operationId);
+  assert.deepStrictEqual(op.contactJids, [C], 'só o JID válido persistido');
+});
+
+test('diagMode remove contatos — sonda nunca vaza menção de contato', async () => {
+  const s = makeService();
+  const { sock } = fakeSock();
+  s.sock = sock; s.status = 'Conectado';
+  await s.publishStoryForGroup(baseParams({
+    contactJids: ['5511999887766@s.whatsapp.net'], diagMode: 'single'
+  }));
+  const opts = sock.lastCall.opts;
+  assert.deepStrictEqual(opts.statusMentions, [G1], 'single = só 1 grupo, sem contatos');
+});
+
+// ── Endurecimento: user-part do JID deve ser só dígitos ────────────
+// Achado A da auditoria forense: o filtro aceitava qualquer sufixo
+// (@s.whatsapp.net/@lid) mesmo com user não-numérico.
+
+test('contactJids: user-part não-numérico é rejeitado em PN e LID', async () => {
+  const s = makeService();
+  const { sock } = fakeSock();
+  s.sock = sock; s.status = 'Conectado';
+  await s.publishStoryForGroup(baseParams({
+    contactJids: [
+      'abc@s.whatsapp.net',   // letras no user PN
+      'xyz@lid',              // letras no user LID
+      '@lid',                 // user vazio
+      '@s.whatsapp.net',      // user vazio
+      '12345@g.us',           // grupo não é contato
+      '', '   ', null, undefined
+    ]
+  }));
+  const opts = sock.lastCall.opts;
+  assert.deepStrictEqual(opts.statusMentions, [G1], 'nenhum JID malformado virou alvo');
+  const op = s._opLoad(s.lastStoryResult.operationId);
+  assert.deepStrictEqual(op.contactJids, []);
+});
+
+test('contactJids: PN e LID numéricos válidos continuam aceitos', async () => {
+  const s = makeService();
+  const { sock } = fakeSock();
+  s.sock = sock; s.status = 'Conectado';
+  const PN = '5511999887766@s.whatsapp.net';
+  const LID = '123456789012345@lid';
+  await s.publishStoryForGroup(baseParams({ contactJids: [PN, LID] }));
+  const opts = sock.lastCall.opts;
+  assert.ok(opts.statusMentions.includes(PN));
+  assert.ok(opts.statusMentions.includes(LID));
+  assert.strictEqual(opts.statusMentions.length, 3, 'grupo + PN + LID');
 });

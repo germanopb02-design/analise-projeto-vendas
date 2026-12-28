@@ -44,6 +44,35 @@ function textFingerprint(text) {
   return `${s.length}:${h >>> 0}`;
 }
 
+// Contatos de menção nativa em Status (storyMentionContacts): aceita
+// JIDs PN (@s.whatsapp.net), LID (@lid) ou telefone puro — normaliza
+// para JID canônico e rejeita grupos/broadcast/domínios desconhecidos.
+// A validação de protocolo (domínio, dedup, teto de 5 alvos) é refeita
+// no serviço — aqui é só saneamento de entrada da configuração.
+function normalizeStoryMentionContacts(raw) {
+  const list = Array.isArray(raw) ? raw : (typeof raw === 'string' ? raw.split(/[\n,;]+/) : []);
+  const out = new Set();
+  for (const item of list) {
+    const s = String(item || '').trim();
+    if (!s) continue;
+    let jid = null;
+    const pn = s.match(/^(\d{5,15})@s\.whatsapp\.net$/i);
+    const cus = s.match(/^(\d{5,15})@c\.us$/i);
+    const lid = s.match(/^(\d{4,32})@lid$/i);
+    const digits = s.replace(/\D/g, '');
+    if (pn) jid = `${pn[1]}@s.whatsapp.net`;
+    else if (cus) jid = `${cus[1]}@s.whatsapp.net`;
+    else if (lid) jid = `${lid[1]}@lid`;
+    else if (/^\+?\d{8,15}$/.test(s.replace(/\s/g, '')) && digits.length >= 8 && digits.length <= 15) {
+      jid = `${digits}@s.whatsapp.net`;
+    }
+    // JIDs de grupo/broadcast/newsletter e domínios desconhecidos caem
+    // fora silenciosamente aqui — o serviço revalida antes do socket.
+    if (jid) out.add(jid);
+  }
+  return [...out];
+}
+
 class Dispatcher {
   constructor(instanceManager, getQueue, updateQueueItem, getConfig, onLog, onQueueUpdate, onMessageSent, storyService, onStateChange) {
     this.instanceManager = instanceManager;
@@ -1740,6 +1769,10 @@ class Dispatcher {
       .filter(a => a.enabled && !a.principal && (a.context || 'lojas') === ctx);
     const jobs = [];
     const mentionSel = settings.storyMentionGroups;
+    // Contatos mencionados no Story (statusMentionMessage nativa): JIDs
+    // PN/LID ou telefones — normalizados UMA vez aqui; a validação final
+    // e o limite de 5 alvos ficam no serviço (publishStoryForGroup).
+    const mentionContacts = normalizeStoryMentionContacts(settings.storyMentionContacts);
     for (const sess of paired) {
       const cfgAcc = eligibleCfg.find(a => a.id === sess.accountId);
       if (!cfgAcc) {
@@ -1775,11 +1808,14 @@ class Dispatcher {
       } catch (err) {
         this.log(`Falha ao carregar grupos da sessão [${sess.accountName || sess.accountId}]: ${err.message}`, 'warn');
       }
-      if (!groups.length) {
+      // Sessão sem grupos resolvidos ainda pode publicar quando há
+      // CONTATOS selecionados — a menção de contato (statusMentionMessage)
+      // não exige grupo; a audiência é o próprio contato + conta dona.
+      if (!groups.length && !mentionContacts.length) {
         this.log(`[Vendas][Stories] Sessão [${sess.accountName || sess.accountId}] sem grupos resolvidos para menção — pulando esta conta.`, 'warn');
         continue;
       }
-      jobs.push({ sess, cfgAcc, groups });
+      jobs.push({ sess, cfgAcc, groups, contacts: mentionContacts });
     }
     if (!jobs.length) {
       // Nenhuma sessão com grupos resolvidos: falha explícita — o Web
@@ -1791,7 +1827,7 @@ class Dispatcher {
     // Pré-voo explícito: qual conta menciona quais grupos. A seleção é
     // global (JIDs), mas a menção nativa só existe na sessão dona do
     // grupo — sem este resumo, uma conta ignorada parecia "bug".
-    this.log(`[Vendas][Stories] Menções resolvidas por conta — ${jobs.map(j => `[${j.sess.accountName || j.sess.accountId}]: ${j.groups.length} grupo(s)`).join(' · ')}. Grupo sem participação na sessão é ignorado nela (menção nativa exige ser membro).`, 'info');
+    this.log(`[Vendas][Stories] Menções resolvidas por conta — ${jobs.map(j => `[${j.sess.accountName || j.sess.accountId}]: ${j.groups.length} grupo(s)${j.contacts.length ? ` + ${j.contacts.length} contato(s)` : ''}`).join(' · ')}. Grupo sem participação na sessão é ignorado nela (menção nativa exige ser membro).`, 'info');
 
     // PRÉ-VOO (dryRun): a resolução acima é idêntica à publicação real —
     // daqui para frente NADA é enviado: o serviço monta o payload exato
@@ -1962,6 +1998,7 @@ class Dispatcher {
           const count = await svc.publishStoryForGroup(accountId, {
             groupJids: job.groups.map(g => g.jid),
             groupName: job.groups.map(g => g.name || g.jid).join(', '),
+            contactJids: job.contacts,
             imagePath,
             text,
             // Semente estável da operação: conta + item da campanha. O
@@ -2222,6 +2259,7 @@ class Dispatcher {
         const count = await svc.publishStoryForGroup(accountId, {
           groupJids: job.groups.map(g => g.jid),
           groupName: job.groups.map(g => g.name || g.jid).join(', '),
+          contactJids: job.contacts || [],
           imagePath: (camp.photos || [])[0] || null,
           text: cleanMessageText(camp.text || ''),
           // Semente própria do pré-voo: nunca colide com a operação real

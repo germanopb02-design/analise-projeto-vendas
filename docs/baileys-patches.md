@@ -183,29 +183,28 @@ de marcadores â€” um reinstall nÃ£o quebra mais o build nem perde os patches.
 ATENÃ‡ÃƒO: os arquivos em `patches/` sÃ£o especÃ­ficos do **baileys 7.3.0** â€”
 sÃ³ sÃ£o vÃ¡lidos enquanto `package.json` mantiver essa versÃ£o. Um upgrade
 de versÃ£o exige re-derivar os patches (diff contra o tarball oficial).
+## AvaliaÃ§Ã£o de risco por patch (auditoria de blast radius)
 
-## Avaliação de risco por patch (auditoria de blast radius)
-
-Critério: cada patch foi avaliado quanto a (a) escopo de código afetado,
+CritÃ©rio: cada patch foi avaliado quanto a (a) escopo de cÃ³digo afetado,
 (b) se pode alterar o comportamento de mensagens NORMAIS (DM/grupo),
 (c) se interfere no fluxo de Status, (d) cobertura de teste.
 
 | # | Patch | Escopo | Efeito em msgs normais | Cobertura |
 |---|-------|--------|------------------------|-----------|
-| 1 | `awaitServerAck` nas notices | só `sendStatusMentionNotices` | nenhum — notices de Status apenas | storyV7Ops (ACK ok/falha/timeout) |
-| 2 | `onStatusPublished` + `statusKey` no erro | só o caminho `statusMentions` de sendMessage | nenhum — gated por `statusMentions.length` | storyV7Ops (retomada sem republicar) |
-| 3 | `statusMentionOutcomeHook`/`statusMentionResults`/`resendStatusMentionNotices` | idem patch 2 + novo método de socket | nenhum — método novo, não altera existentes | storyV7Ops (resume, dedup de notices) |
-| 4 | ACK obrigatório de `status@broadcast` | `sendWithAckTracking` com condição `jid === 'status@broadcast'` | nenhum — jid literal, DM/grupo intactos | storyV7Service (timeout ? status_uncertain) |
-| 5 | `statusSetting` no `<meta>` | validado e restrito a `status@broadcast` | nenhum — rejeita uso fora de Status | storyV7Service/ops (status_setting no payload) |
-| 6 | `key.participant` na notice | `generateStatusMentionMessage` + `sendStatusMentionNotices` | nenhum — só notices de menção | integridade + ops (paridade com captura real) |
-| 7 | `messageContextInfo.messageSecret` | `generateStatusMentionMessage` | nenhum — só notices de menção | integridade (literal exato, rtv banido) |
+| 1 | `awaitServerAck` nas notices | sÃ³ `sendStatusMentionNotices` | nenhum â€” notices de Status apenas | storyV7Ops (ACK ok/falha/timeout) |
+| 2 | `onStatusPublished` + `statusKey` no erro | sÃ³ o caminho `statusMentions` de sendMessage | nenhum â€” gated por `statusMentions.length` | storyV7Ops (retomada sem republicar) |
+| 3 | `statusMentionOutcomeHook`/`statusMentionResults`/`resendStatusMentionNotices` | idem patch 2 + novo mÃ©todo de socket | nenhum â€” mÃ©todo novo, nÃ£o altera existentes | storyV7Ops (resume, dedup de notices) |
+| 4 | ACK obrigatÃ³rio de `status@broadcast` | `sendWithAckTracking` com condiÃ§Ã£o `jid === 'status@broadcast'` | nenhum â€” jid literal, DM/grupo intactos | storyV7Service (timeout â†’ status_uncertain) |
+| 5 | `statusSetting` no `<meta>` | validado e restrito a `status@broadcast` | nenhum â€” rejeita uso fora de Status | storyV7Service/ops (status_setting no payload) |
+| 6 | `key.participant` na notice | `generateStatusMentionMessage` + `sendStatusMentionNotices` | nenhum â€” sÃ³ notices de menÃ§Ã£o | integridade + ops (paridade com captura real) |
+| 7 | `messageContextInfo.messageSecret` | `generateStatusMentionMessage` | nenhum â€” sÃ³ notices de menÃ§Ã£o | integridade (literal exato, rtv banido) |
 
-**Conclusão da auditoria:** todos os 7 patches estão confinados aos
-caminhos de Status/menção (`status@broadcast`, `statusMentions`,
+**ConclusÃ£o da auditoria:** todos os 7 patches estÃ£o confinados aos
+caminhos de Status/menÃ§Ã£o (`status@broadcast`, `statusMentions`,
 `sendStatusMentionNotices`, `generateStatusMentionMessage`). Nenhum
 toca `relayMessageInternal` para JIDs comuns, nem o encrypt/decrypt de
-DM/grupo, nem o fluxo de recebimento. O único ponto compartilhado é
-`sendWithAckTracking` (patch 4), mitigado pela condição de jid literal.
+DM/grupo, nem o fluxo de recebimento. O Ãºnico ponto compartilhado Ã©
+`sendWithAckTracking` (patch 4), mitigado pela condiÃ§Ã£o de jid literal.
 `tests/baileysPatchesIntegrity.test.js` garante que os arquivos
-instalados permanecem idênticos aos versionados em `patches/` —
-qualquer drift (npm ci, upgrade, edição manual) falha o build.
+instalados permanecem idÃªnticos aos versionados em `patches/` â€”
+qualquer drift (npm ci, upgrade, ediÃ§Ã£o manual) falha o build.
