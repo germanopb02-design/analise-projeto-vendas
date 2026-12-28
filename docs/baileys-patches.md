@@ -183,3 +183,29 @@ de marcadores â€” um reinstall nÃ£o quebra mais o build nem perde os patches.
 ATENÃ‡ÃƒO: os arquivos em `patches/` sÃ£o especÃ­ficos do **baileys 7.3.0** â€”
 sÃ³ sÃ£o vÃ¡lidos enquanto `package.json` mantiver essa versÃ£o. Um upgrade
 de versÃ£o exige re-derivar os patches (diff contra o tarball oficial).
+
+## Avaliação de risco por patch (auditoria de blast radius)
+
+Critério: cada patch foi avaliado quanto a (a) escopo de código afetado,
+(b) se pode alterar o comportamento de mensagens NORMAIS (DM/grupo),
+(c) se interfere no fluxo de Status, (d) cobertura de teste.
+
+| # | Patch | Escopo | Efeito em msgs normais | Cobertura |
+|---|-------|--------|------------------------|-----------|
+| 1 | `awaitServerAck` nas notices | só `sendStatusMentionNotices` | nenhum — notices de Status apenas | storyV7Ops (ACK ok/falha/timeout) |
+| 2 | `onStatusPublished` + `statusKey` no erro | só o caminho `statusMentions` de sendMessage | nenhum — gated por `statusMentions.length` | storyV7Ops (retomada sem republicar) |
+| 3 | `statusMentionOutcomeHook`/`statusMentionResults`/`resendStatusMentionNotices` | idem patch 2 + novo método de socket | nenhum — método novo, não altera existentes | storyV7Ops (resume, dedup de notices) |
+| 4 | ACK obrigatório de `status@broadcast` | `sendWithAckTracking` com condição `jid === 'status@broadcast'` | nenhum — jid literal, DM/grupo intactos | storyV7Service (timeout ? status_uncertain) |
+| 5 | `statusSetting` no `<meta>` | validado e restrito a `status@broadcast` | nenhum — rejeita uso fora de Status | storyV7Service/ops (status_setting no payload) |
+| 6 | `key.participant` na notice | `generateStatusMentionMessage` + `sendStatusMentionNotices` | nenhum — só notices de menção | integridade + ops (paridade com captura real) |
+| 7 | `messageContextInfo.messageSecret` | `generateStatusMentionMessage` | nenhum — só notices de menção | integridade (literal exato, rtv banido) |
+
+**Conclusão da auditoria:** todos os 7 patches estão confinados aos
+caminhos de Status/menção (`status@broadcast`, `statusMentions`,
+`sendStatusMentionNotices`, `generateStatusMentionMessage`). Nenhum
+toca `relayMessageInternal` para JIDs comuns, nem o encrypt/decrypt de
+DM/grupo, nem o fluxo de recebimento. O único ponto compartilhado é
+`sendWithAckTracking` (patch 4), mitigado pela condição de jid literal.
+`tests/baileysPatchesIntegrity.test.js` garante que os arquivos
+instalados permanecem idênticos aos versionados em `patches/` —
+qualquer drift (npm ci, upgrade, edição manual) falha o build.

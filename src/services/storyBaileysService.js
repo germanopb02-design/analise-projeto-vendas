@@ -1,3 +1,12 @@
+// ┌─────────────────────────────────────────────────────────────────┐
+// │ LEGADO v6 — NUNCA instanciar em produção.                        │
+// │ Motor oficial de Stories/menções nativas é SOMENTE               │
+// │ storyBaileysV7Service.js (Baileys 7.3.0, statusMentions/          │
+// │ statusJidList). Este módulo usa o protocolo antigo (relayMessage/ │
+// │ mentionedJid) que o WhatsApp recusa — mantido apenas como         │
+// │ referência histórica e para a migração única de circuitos em      │
+// │ main.js. Não adicionar novos caminhos de chamada.                │
+// └─────────────────────────────────────────────────────────────────┘
 const path = require('path');
 const fs = require('fs');
 const { DATA_DIR } = require('./storage');

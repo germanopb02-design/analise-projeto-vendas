@@ -529,7 +529,7 @@ test('6 grupos: rejeitado ANTES de qualquer envio (teto MAX_STATUS_MENTIONS)', a
   const six = [...GROUPS_5, '120363000000000006@g.us'];
   await assert.rejects(
     s.publishStoryForGroup(baseParams({ groupJids: six })),
-    /limitada a 5 grupos/
+    /limitada a 5 alvos/
   );
   assert.strictEqual(calls.sendMessage, 0, 'nada enviado');
 });
@@ -541,7 +541,7 @@ test('11 grupos: rejeitado ANTES de qualquer envio', async () => {
   const eleven = Array.from({ length: 11 }, (_, i) => `1203630000000001${String(i).padStart(2, '0')}@g.us`);
   await assert.rejects(
     s.publishStoryForGroup(baseParams({ groupJids: eleven })),
-    /limitada a 5 grupos/
+    /limitada a 5 alvos/
   );
   assert.strictEqual(calls.sendMessage, 0);
 });
@@ -952,17 +952,21 @@ test('deriveStoryOpState separa publicaÃ§Ã£o do Story e da notice', () => {
   assert.equal(dry.story, 'dry_run_success');
   assert.equal(dry.notice, 'not_applicable');
   assert.equal(dry.state, 'dry_run_success');
-  // Em andamento.
-  assert.equal(deriveStoryOpState({ stage: 'status_sending' }).state, 'publishing');
-  assert.equal(deriveStoryOpState({ stage: 'preparing' }).state, 'preflight');
+  // Em andamento â€” vocabulÃ¡rio da mÃ¡quina de estados oficial.
+  assert.equal(deriveStoryOpState({ stage: 'status_sending' }).state, 'publishing_status');
+  assert.equal(deriveStoryOpState({ stage: 'preparing' }).state, 'validating');
   assert.equal(deriveStoryOpState(null).state, 'pending');
-  // Status incerto = bloqueado (republicaÃ§Ã£o proibida por 24h).
-  assert.equal(deriveStoryOpState({ stage: 'status_uncertain' }).state, 'blocked');
+  // Status incerto = unknown (republicaÃ§Ã£o proibida por 24h).
+  assert.equal(deriveStoryOpState({ stage: 'status_uncertain' }).state, 'unknown');
 });
 
-test('receipts promovem notice_sent â†’ notice_delivered â†’ notice_read', () => {
+test('receipts promovem mentions_completed â†’ notice_delivered â†’ notice_read', () => {
   const base = { stage: 'completed', statusId: 'S1' };
-  assert.equal(deriveStoryOpState(base).state, 'visual_confirmation_pending');
+  const done = deriveStoryOpState(base);
+  assert.equal(done.notice, 'mentions_completed');
+  assert.equal(done.state, 'completed');
+  // MenÃ§Ãµes confirmadas pelo servidor â‰  renderizaÃ§Ã£o visual.
+  assert.equal(done.visual, 'pending');
   const del = deriveStoryOpState({
     ...base,
     receiptStatus: { notices: { N1: { delivered: 3, read: 0 }, N2: { delivered: 1, read: 0 } } }
@@ -997,4 +1001,86 @@ test('storyOpsForAccount expÃµe estados canÃ´nicos persistidos', () => {
   const b = list.find(o => o.opId === 'opB');
   assert.equal(b.state, 'dry_run_success');
   assert.equal(b.noticeState, 'not_applicable');
+});
+
+
+// -- Menções de CONTATO (statusMentionMessage) ---------------------
+// O protocolo v7 ramifica o tipo de notice por alvo: grupos recebem
+// groupStatusMentionMessage, usuários statusMentionMessage. O serviço
+// aceita contactJids (PN/LID) sem misturá-los com grupos na audiência.
+
+test('contactJids entram em statusMentions e geram notice própria', async () => {
+  const s = makeService();
+  const { sock } = fakeSock();
+  s.sock = sock; s.status = 'Conectado';
+  const CONTACT = '5511999887766@s.whatsapp.net';
+  await s.publishStoryForGroup(baseParams({ contactJids: [CONTACT] }));
+  const opts = sock.lastCall.opts;
+  assert.ok(opts.statusMentions.includes(G1), 'grupo permanece em statusMentions');
+  assert.ok(opts.statusMentions.includes(CONTACT), 'contato entra em statusMentions');
+  assert.strictEqual(opts.statusMentions.length, 2);
+  // Audiência = grupos + contato (pseudo-lista) — o contato precisa
+  // receber o Status, não só a notice.
+  assert.ok(opts.statusJidList.includes(CONTACT), 'contato incluído na audiência');
+  const op = s._opLoad(s.lastStoryResult.operationId);
+  assert.deepStrictEqual(op.contactJids, [CONTACT]);
+});
+
+test('contactJids inválidos são filtrados — nunca chegam ao socket', async () => {
+  const s = makeService();
+  const { sock } = fakeSock();
+  s.sock = sock; s.status = 'Conectado';
+  await s.publishStoryForGroup(baseParams({
+    contactJids: ['12345', 'grupo@newsletter', '5511@broadcast', '@lid']
+  }));
+  const opts = sock.lastCall.opts;
+  assert.deepStrictEqual(opts.statusMentions, [G1], 'somente o grupo válido');
+  const op = s._opLoad(s.lastStoryResult.operationId);
+  assert.deepStrictEqual(op.contactJids, []);
+});
+
+test('limite de 5 alvos de menção conta grupos + contatos', async () => {
+  const s = makeService();
+  const { sock } = fakeSock();
+  s.sock = sock; s.status = 'Conectado';
+  const groups = ['1@g.us', '2@g.us', '3@g.us', '4@g.us', '5@g.us'];
+  const err = await s.publishStoryForGroup(baseParams({
+    groupJids: groups,
+    contactJids: ['5511@s.whatsapp.net']
+  })).then(() => null, e => e);
+  assert.ok(err, 'deveria falhar');
+  assert.strictEqual(err.code, 'TOO_MANY_STATUS_MENTIONS');
+  assert.strictEqual(sock.lastCall, undefined, 'nada transmitido');
+});
+
+test('contactJids aparecem no payload do dry-run sem transmitir', async () => {
+  const s = makeService();
+  const { sock, calls } = fakeSock();
+  s.sock = sock; s.status = 'Conectado';
+  const CONTACT = '551188877766@s.whatsapp.net';
+  await s.publishStoryForGroup(baseParams({ contactJids: [CONTACT], dryRun: true }));
+  assert.strictEqual(calls.sendMessage, 0, 'dry-run não transmite');
+  const op = s._opLoad(s.lastStoryResult.operationId);
+  assert.ok(op.payload.statusMentions.includes(CONTACT));
+});
+
+
+test('contactJids fazem parte da identidade da operação (sem colisão com op completed)', async () => {
+  const s = makeService();
+  const { sock } = fakeSock();
+  s.sock = sock; s.status = 'Conectado';
+  // Mesma mídia/grupos/operação, contatos diferentes ? opIds diferentes:
+  // sem isso a segunda chamada retornaria idempotente a op 'completed'
+  // da primeira e o novo contato NUNCA receberia a notice.
+  await s.publishStoryForGroup(baseParams({ contactJids: ['5511111111111@s.whatsapp.net'] }));
+  const opIdA = s.lastStoryResult.operationId;
+  await s.publishStoryForGroup(baseParams({ contactJids: ['5522222222222@s.whatsapp.net'] }));
+  const opIdB = s.lastStoryResult.operationId;
+  assert.notStrictEqual(opIdA, opIdB, 'contatos diferentes = operações diferentes');
+  // E sem contatos o opId não muda em relação a chamadas idênticas
+  // (retrocompatibilidade do fingerprint com story-ops.json antigo).
+  await s.publishStoryForGroup(baseParams());
+  const opIdC = s.lastStoryResult.operationId;
+  await s.publishStoryForGroup(baseParams());
+  assert.strictEqual(s.lastStoryResult.operationId, opIdC);
 });

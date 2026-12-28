@@ -200,7 +200,7 @@ test('publishStoryForGroup rejeita mais de 5 grupos antes de enviar', async () =
   const six = Array.from({ length: 6 }, (_, i) => `12036300000000000${i}@g.us`);
   await assert.rejects(
     s.publishStoryForGroup({ groupJids: six, imagePath: null, text: 'x' }),
-    /limitada a 5 grupos/
+    /limitada a 5 alvos/
   );
   assert.strictEqual(s.sock.lastCall, undefined);
 });

@@ -901,7 +901,7 @@ ipcMain.handle('get-story-account-report', (_e, { accountId } = {}) => {
         at: o.updatedAt || o.createdAt,
         kind: 'story-op',
         label: `op ${o.opId || '?'} · ${stateTxt}`,
-        detail: `story:${o.storyState || '?'} notice:${o.noticeState || '?'} visual:${o.visualConfirmation || '—'} · status ${o.statusId || '—'} · audiência ${o.audienceCount || 0}${noticeTxt}${o.error ? ` · ${String(o.error).slice(0, 120)}` : ''}`
+        detail: `story:${o.storyState || '?'} notice:${o.noticeState || '?'} visual:${o.visualConfirmation || '—'} · status ${o.statusId || '—'} · audiência ${o.audienceCount || 0} · menções ${o.groups || 0}g/${o.contacts || 0}c${noticeTxt}${o.error ? ` · ${String(o.error).slice(0, 120)}` : ''}`
       });
     }
     for (const b of blockedItems.slice(0, 10)) {

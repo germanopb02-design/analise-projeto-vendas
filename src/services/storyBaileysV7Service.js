@@ -326,30 +326,37 @@ function saveStoryOps(ops) {
   } catch (err) { /* best-effort — nunca bloqueia a publicação */ }
 }
 
-// Estados canônicos da operação — SEPARA os dois resultados que o
-// pipeline produz: o Story (publicação no status@broadcast) e a notice
-// de menção (groupStatusMentionMessage). Um pode ter sucesso sem o
-// outro; nunca colapsar em um único "concluído".
-//   story:  pending → preflight → dry_run_success | publishing →
-//           published | failed | blocked (status_uncertain)
-//   notice: pending → notice_sending → notice_sent → notice_delivered →
-//           notice_read | failed | not_applicable (dry-run)
-//   visual: pending até confirmação humana — NUNCA presumida por ACK.
+// Estados canônicos da operação — vocabulário da máquina de estados
+// oficial. SEPARA os resultados que o pipeline produz: o Status
+// (publicação no status@broadcast) e as menções (notices por alvo —
+// grupos E contatos). Um pode ter sucesso sem o outro; nunca colapsar
+// em um único "concluído".
+//   state (geral):   created → validating → preparing_media →
+//                    publishing_status → status_published →
+//                    sending_mentions → mentions_partial |
+//                    mentions_completed → completed | failed |
+//                    unknown | interrupted | dry_run_success
+//   storyState:      pending → validating → publishing_status →
+//                    published | failed | unknown
+//   noticeState:     pending → sending_mentions → mentions_partial |
+//                    mentions_completed → notice_delivered →
+//                    notice_read | failed | not_applicable
+//   visual:          pending até confirmação humana — NUNCA presumida.
 function deriveStoryOpState(op) {
   const o = op || {};
   const stage = String(o.stage || 'pending');
   let story;
   let notice;
   switch (stage) {
-    case 'preparing': story = 'preflight'; notice = 'pending'; break;
+    case 'preparing': story = 'validating'; notice = 'pending'; break;
     case 'dry_run': story = 'dry_run_success'; notice = 'not_applicable'; break;
-    case 'status_sending': story = 'publishing'; notice = 'pending'; break;
-    case 'status_uncertain': story = 'blocked'; notice = 'pending'; break;
+    case 'status_sending': story = 'publishing_status'; notice = 'pending'; break;
+    case 'status_uncertain': story = 'unknown'; notice = 'pending'; break;
     case 'status_published':
-    case 'notices_sending': story = 'published'; notice = 'notice_sending'; break;
+    case 'notices_sending': story = 'published'; notice = 'sending_mentions'; break;
+    case 'notices_partially_sent': story = 'published'; notice = 'mentions_partial'; break;
     case 'notices_sent':
-    case 'notices_partially_sent':
-    case 'completed': story = 'published'; notice = 'notice_sent'; break;
+    case 'completed': story = 'published'; notice = 'mentions_completed'; break;
     case 'notices_failed': story = 'published'; notice = 'failed'; break;
     case 'failed':
       story = 'failed';
@@ -359,7 +366,7 @@ function deriveStoryOpState(op) {
   }
   // Upgrade por receipts: snapshots {delivered, read} por noticeId —
   // contagens de userJid distintos confirmados pelo servidor.
-  if (story === 'published' && notice !== 'failed') {
+  if (story === 'published' && notice !== 'failed' && notice !== 'sending_mentions' && notice !== 'mentions_partial') {
     const snaps = o.receiptStatus && o.receiptStatus.notices
       ? Object.values(o.receiptStatus.notices).filter(Boolean) : [];
     if (snaps.length) {
@@ -375,13 +382,16 @@ function deriveStoryOpState(op) {
     if (story === 'dry_run_success') visual = 'not_applicable';
     else if (story === 'published' && notice !== 'failed') visual = 'pending';
   }
+  // Estado geral = o mais avançado/verificável da cadeia. Menções
+  // confirmadas pelo servidor ≠ renderização visual (visual separado).
   const state = story !== 'published'
     ? story
     : (notice === 'notice_read' ? 'notice_read'
       : notice === 'notice_delivered' ? 'notice_delivered'
       : notice === 'failed' ? 'failed'
-      : notice === 'notice_sent' ? 'visual_confirmation_pending'
-      : 'notice_sending');
+      : notice === 'mentions_completed' ? 'completed'
+      : notice === 'mentions_partial' ? 'mentions_partial'
+      : 'sending_mentions');
   return { state, story, notice, visual };
 }
 
@@ -403,7 +413,9 @@ function storyOpsForAccount(accountId, limit = 25) {
       storyState: canon.story,
       noticeState: canon.notice,
       statusId: o.statusId || null,
-      groups: Array.isArray(o.mentionJids) ? o.mentionJids.length : 0,
+      groups: Array.isArray(o.mentionJids) ? o.mentionJids.filter(j => /@g\.us$/.test(j)).length : 0,
+      contacts: Array.isArray(o.contactJids) ? o.contactJids.length
+        : (Array.isArray(o.mentionJids) ? o.mentionJids.filter(j => !/@g\.us$/.test(j)).length : 0),
       audienceCount: o.audienceCount || 0,
       audienceStats: o.audienceStats || null,
       privacyStatus: o.privacyStatus || null,
@@ -415,7 +427,7 @@ function storyOpsForAccount(accountId, limit = 25) {
       // (statusId + noticeIds) e confirmação visual — 'pending' até
       // verificação humana; NUNCA presumida por ACK/receipt.
       receiptStatus: o.receiptStatus || null,
-      visualConfirmation: o.visualConfirmation || null,
+      visualConfirmation: canon.visual || null,
       error: o.error || null,
       createdAt: o.createdAt || null,
       updatedAt: o.updatedAt || null
@@ -458,7 +470,7 @@ function storyMediaFingerprint(imagePath) {
 // Hash estável do conteúdo: mesma conta + mesma peça + mesmos grupos =
 // MESMA operação (retomada); qualquer mudança de conteúdo = operação
 // nova (publicação nova é legítima).
-function storyOpFingerprint({ accountId, seed, groupJids, mediaFp, text }) {
+function storyOpFingerprint({ accountId, seed, groupJids, mediaFp, text, contactJids }) {
   const h = crypto.createHash('sha1');
   h.update(String(accountId || ''));
   h.update('|');
@@ -469,6 +481,15 @@ function storyOpFingerprint({ accountId, seed, groupJids, mediaFp, text }) {
   h.update(String(mediaFp || 'no-media'));
   h.update('|');
   h.update(String(text || ''));
+  // Contatos de menção fazem parte da identidade da operação: mesma
+  // mídia/grupos com contatos diferentes = operação diferente (senão
+  // uma op 'completed' absorveria silenciosamente um novo contato).
+  // Segmento só entra quando há contatos — preserva o hash de todas as
+  // operações antigas (sem contactJids) já persistidas em story-ops.json.
+  if (Array.isArray(contactJids) && contactJids.length) {
+    h.update('|c:');
+    h.update([...contactJids].sort().join(','));
+  }
   return h.digest('hex').slice(0, 20);
 }
 
@@ -1476,7 +1497,7 @@ class StoryBaileysV7Service {
   // operationId (seed do dispatcher) + conteúdo = operação idempotente:
   // retentativa NUNCA republica um Status já aceito pelo servidor.
   async publishStoryForGroup(params = {}) {
-    const { groupJid, groupJids, groupName, imagePath, text, diagMode, statusSetting, operationId } = params || {};
+    const { groupJid, groupJids, groupName, imagePath, text, diagMode, statusSetting, operationId, contactJids: rawContactJids } = params || {};
     if (!this.sock || this.status !== 'Conectado') {
       // Códigos granulares: socket ausente ≠ sessão não autenticada —
       // a UI mostra causa e recuperação diferentes para cada um.
@@ -1497,11 +1518,25 @@ class StoryBaileysV7Service {
         .map(j => String(j || '')).filter(j => /@g\.us$/.test(j)))];
       const mode = String(diagMode || '').toLowerCase();
       const isDiagPlain = mode === 'plain' || mode === 'no-mention';
-      // Menções efetivas: diagMode isola a variável; no caminho normal
-      // todos os grupos selecionados entram em statusMentions.
-      const mentionJids = isDiagPlain ? [] : (mode === 'single' ? jids.slice(0, 1) : jids);
+      // Menções de GRUPO efetivas: diagMode isola a variável; no caminho
+      // normal todos os grupos selecionados entram em statusMentions.
+      const groupMentions = isDiagPlain ? [] : (mode === 'single' ? jids.slice(0, 1) : jids);
+      // Menções de CONTATO (statusMentionMessage, <meta is_status_mention>):
+      // JIDs de usuário PN/LID validados — o protocolo v7 já ramifica o
+      // tipo de notice por alvo. Contatos entram na audiência como
+      // pseudo-lista mais abaixo (sem isso o contato receberia a notice
+      // mas não necessariamente o Status — a menção nativa pressupõe
+      // que o alvo veja o Story).
+      const contactJids = isDiagPlain ? [] : [...new Set(
+        (Array.isArray(rawContactJids) ? rawContactJids : [])
+          .map(j => String(j || '').trim())
+          .filter(j => /@s\.whatsapp\.net$/.test(j) || (/^[^@\s]+@lid$/.test(j)))
+      )];
+      // statusMentions aceita no máximo MAX_STATUS_MENTIONS alvos no
+      // total (grupos + contatos) — o servidor rejeita acima disso.
+      const mentionJids = [...groupMentions, ...contactJids];
       if (mentionJids.length > MAX_STATUS_MENTIONS) {
-        const err = new Error(`Menção nativa limitada a ${MAX_STATUS_MENTIONS} grupos por Status — ${mentionJids.length} selecionados. Selecione no máximo ${MAX_STATUS_MENTIONS} grupos.`);
+        const err = new Error(`Menção nativa limitada a ${MAX_STATUS_MENTIONS} alvos por Status (grupos + contatos) — ${mentionJids.length} selecionados. Reduza a seleção.`);
         err.code = 'TOO_MANY_STATUS_MENTIONS';
         throw err;
       }
@@ -1509,7 +1544,7 @@ class StoryBaileysV7Service {
       const mediaFp = storyMediaFingerprint(imagePath);
       opId = storyOpFingerprint({
         accountId: this.accountId, seed: operationId,
-        groupJids: jids, mediaFp, text
+        groupJids: jids, mediaFp, text, contactJids
       });
       // dryRun grava em operação PRÓPRIA (sufixo ':dryrun'): o pré-voo
       // nunca toca o registro da operação real — não retoma notices,
@@ -1556,7 +1591,7 @@ class StoryBaileysV7Service {
 
       const op = {
         opId, accountId: this.accountId, stage: 'preparing',
-        groupJids: jids, mentionJids, imagePath: imagePath || null,
+        groupJids: jids, mentionJids, contactJids, imagePath: imagePath || null,
         statusId: null, statusKey: null, notices: [],
         audienceCount: 0, createdAt: Date.now(), updatedAt: Date.now()
       };
@@ -1565,7 +1600,7 @@ class StoryBaileysV7Service {
       // Audiência: união dos participantes dos grupos mencionados +
       // conta dona. Em diagMode isola apenas o grupo correspondente
       // (ou só a própria conta em plain/no-mention).
-      const audienceGroups = isDiagPlain ? [] : (mode === 'single' ? mentionJids : jids);
+      const audienceGroups = isDiagPlain ? [] : (mode === 'single' ? groupMentions : jids);
       const participantLists = [];
       const groupErrors = [];
       // Equivalências PN↔LID COMPROVADAS: somente quando o mesmo
@@ -1633,6 +1668,12 @@ class StoryBaileysV7Service {
         this._opSave(op);
         throw err;
       }
+      // Contatos mencionados entram na audiência como pseudo-lista de
+      // participantes: sem isso o contato receberia a notice mas não
+      // necessariamente o Status — a menção nativa pressupõe que o
+      // alvo veja o Story. Dedup/normalização/pnLidEquiv aplicam-se
+      // igualmente (buildStatusAudience resolve as duas formas).
+      if (contactJids.length) participantLists.push(contactJids);
       const self = this.selfJid();
       const audienceDropStats = {};
       let audience = isDiagPlain
