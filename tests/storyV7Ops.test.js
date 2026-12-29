@@ -312,6 +312,26 @@ test('NACK do servidor (Boom) preserva ackStatusCode/payload no op e no lastStor
   assert.strictEqual(op.stage, 'failed');
 });
 
+test('lastStoryResult.notices mascara alvo de contato (telefone não vaza p/ UI)', async () => {
+  const s = makeService();
+  const PHONE = '5511988776655@s.whatsapp.net';
+  const { sock } = fakeSock({
+    sendImpl: async () => ({
+      key: { id: 'STATUS_ID_C', remoteJid: 'status@broadcast', fromMe: true },
+      statusMentionResults: [{ target: PHONE, noticeId: 'N_PHONE', ok: true, uncertain: false, error: null }]
+    })
+  });
+  s.sock = sock; s.status = 'Conectado';
+  await s.publishStoryForGroup(baseParams({ contactJids: [PHONE] }));
+  assert.strictEqual(s.lastStoryResult.state, 'published');
+  const exported = JSON.stringify(s.lastStoryResult);
+  assert.ok(!exported.includes('5511988776655'), 'telefone integral não pode sair em lastStoryResult');
+  assert.ok(exported.includes('N_PHONE'), 'noticeId/diagnóstico preservados');
+  // registro interno (disco) mantém o alvo real para retomada de notices
+  const op = s._opLoad(s.lastStoryResult.operationId);
+  assert.strictEqual(op.notices[0].target, PHONE);
+});
+
 test('retry após completed retorna audienceCount sem chamar socket', async () => {
   const s = makeService();
   const { sock, calls } = fakeSock();

@@ -16,6 +16,39 @@
 
 const { loadStoryOps, saveStoryOps, deriveStoryOpState } = require('./storyBaileysV7Service');
 
+// Mascara JID de usuário para exposição (mesma régua do serviço:
+// grupos legíveis, telefones/LIDs com miolo oculto).
+function maskJidForExport(jid) {
+  const s = String(jid || '');
+  if (/@g\.us$/.test(s)) return s;
+  const [user, domain] = s.split('@');
+  if (!domain) return s ? s.slice(0, 4) + '…' : s;
+  const u = String(user);
+  const head = Math.min(4, Math.max(0, u.length - 4));
+  const tail = u.length > 8 ? 4 : 0;
+  return `${u.slice(0, head)}${'•'.repeat(Math.max(0, u.length - head - tail))}${u.slice(u.length - tail)}@${domain}`;
+}
+
+// Payload de dry-run legado continha statusJidList INTEGRAL (telefones
+// em claro). Ao expor como audit, reduz ao formato sanitizado.
+function sanitizeAudit(audit) {
+  if (!audit || typeof audit !== 'object') return audit || null;
+  if (Array.isArray(audit.statusJidList)) {
+    const list = audit.statusJidList;
+    return {
+      ...audit,
+      statusMentions: Array.isArray(audit.statusMentions) ? audit.statusMentions.map(maskJidForExport) : audit.statusMentions,
+      statusJidListCount: audit.statusJidListCount ?? list.length,
+      statusJidListDomains: audit.statusJidListDomains || list.reduce((acc, j) => {
+        const d = String(j).split('@')[1] || '?'; acc[d] = (acc[d] || 0) + 1; return acc;
+      }, {}),
+      statusJidListSample: (audit.statusJidListSample || list.slice(0, 10)).map(maskJidForExport),
+      statusJidList: undefined
+    };
+  }
+  return audit;
+}
+
 const VISUAL_STATES = new Set(['pending', 'confirmed', 'rejected', 'not_applicable']);
 
 // Estado do Story no vocabulário da missão (deriveStoryOpState usa
@@ -95,7 +128,8 @@ function buildContactMention(op, jid) {
     ? op.receiptStatus.notices[String(notice.noticeId)] : null;
   return {
     kind: 'contact',
-    target: jid,
+    target: maskJidForExport(jid),
+    targetMasked: true,
     operationId: op.opId,
     accountId: op.accountId,
     statusId: op.statusId || null,
@@ -154,8 +188,10 @@ function buildPublicationRecord(op, account) {
       status: o.receiptStatus && o.receiptStatus.status ? o.receiptStatus.status : null,
       notices: o.receiptStatus && o.receiptStatus.notices ? o.receiptStatus.notices : {}
     },
-    notices: Array.isArray(o.notices) ? o.notices : [],
+    notices: Array.isArray(o.notices) ? o.notices.map(n => n && typeof n === 'object' ? { ...n, target: maskJidForExport(n.target) } : n) : [],
     groupReport: Array.isArray(o.groupReport) ? o.groupReport : [],
+    // Payload efetivamente transmitido (sanitizado) — diagnóstico real.
+    audit: sanitizeAudit(o.audit || o.payload),
     groupErrors: Array.isArray(o.groupErrors) ? o.groupErrors : null,
     error: o.error || null,
     // O que NÃO é verificável automaticamente — sempre explícito.

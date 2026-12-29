@@ -410,14 +410,19 @@ test('dryRun NÃO chama sendMessage e grava payload completo na operação', asy
   assert.strictEqual(p.destination, 'status@broadcast');
   assert.deepStrictEqual(p.statusMentions, ['120363000000000001@g.us']);
   assert.strictEqual(p.statusJidListCount, 3);
-  assert.deepStrictEqual([...p.statusJidList].sort(), [
-    '111222333@s.whatsapp.net', '5511111111111@s.whatsapp.net', '2222222222222@s.whatsapp.net'
-  ].sort());
+  // Payload exportado à UI é sanitizado: lista integral NUNCA sai do
+  // serviço — só contagem, domínios e amostra mascarada.
+  assert.strictEqual(p.statusJidList, undefined, 'statusJidList integral não vaza p/ lastStoryResult');
+  assert.ok(p.statusJidListDomains && p.statusJidListDomains['s.whatsapp.net'] === 3);
+  assert.ok(Array.isArray(p.statusJidListSample) && p.statusJidListSample.length === 3);
+  assert.ok(p.statusJidListSample.every(j => !/\d{8,}/.test(String(j).split('@')[0])), 'amostra mascarada');
   assert.strictEqual(p.statusSetting, s.statusSetting);
   // Operação persistida com stage dry_run — não é 'completed' nem 'status_sending'.
   const op = s._opLoad(s.lastStoryResult.operationId);
   assert.strictEqual(op.stage, 'dry_run');
   assert.deepStrictEqual(op.payload.statusMentions, ['120363000000000001@g.us']);
+  // O payload INTERNO (disco/auditoria local) mantém a lista integral.
+  assert.strictEqual(op.payload.statusJidList.length, 3);
 });
 
 test('dryRun respeita strictAudience: audiência incompleta bloqueia antes do payload', async () => {

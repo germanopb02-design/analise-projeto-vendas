@@ -1,4 +1,4 @@
-﻿// Testes do sistema de auditoria/histÃ³rico de publicaÃ§Ãµes de Stories.
+// Testes do sistema de auditoria/histÃ³rico de publicaÃ§Ãµes de Stories.
 // Cobrem os 15 cenÃ¡rios exigidos: story comum, menÃ§Ãµes de grupo,
 // estados separados (story/notice/visual), persistÃªncia, retomada,
 // isolamento de contas, bloqueio do principal, falha de persistÃªncia,
@@ -322,4 +322,77 @@ test('publicaÃ§Ã£o com grupo â†’ op com mentionJids e groupNames', asyn
   const pub = hist.buildPublicationRecord(op);
   assert.strictEqual(pub.publicationType, 'story_with_group_mentions');
   assert.strictEqual(pub.groupMentions[0].groupName, 'PAPITO');
+});
+
+// ---------- audit sanitizado do payload transmitido (diagnóstico real) ----------
+test('op.audit grava payload efetivo sanitizado no envio real', async () => {
+  const captured = [];
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'storyhist-audit-'));
+  const s = new StoryBaileysV7Service(() => {}, () => {}, {
+    accountId: 'acc_div2', accountName: 'DIV2', authDir: dir
+  });
+  s.sock = {
+    user: { id: '111222333:4@s.whatsapp.net' },
+    groupMetadata: async (jid) => ({ id: jid, participants: [
+      { phoneNumber: '5511988776655@s.whatsapp.net', id: '77@lid' },
+      { id: '88@lid' }
+    ]}),
+    sendMessage: async (jid, content, opts) => {
+      captured.push({ jid, opts });
+      return { key: { id: 'STATUS_AUDIT' }, statusMentionResults: (opts.statusMentions || []).map(t => ({ target: t, noticeId: 'N_' + t, ok: true })) };
+    },
+    on: () => {}
+  };
+  s.status = 'Conectado';
+  const before = new Set(Object.keys(readOps()));
+  await s.publishStoryForGroup({
+    groupJids: [G1], groupNames: { [G1]: 'PAPITO' }, groupName: 'PAPITO',
+    contactJids: ['5511988776655@s.whatsapp.net'], imagePath: null, text: 'audit', operationId: 'hist:audit'
+  });
+  const op = Object.entries(readOps()).filter(([k]) => !before.has(k)).map(([, v]) => v)[0];
+  assert.ok(op && op.audit, 'op.audit deve existir');
+  assert.strictEqual(op.audit.destination, 'status@broadcast');
+  assert.ok(op.audit.statusMentionsCount >= 1);
+  // grupos ficam legíveis; contatos/LIDs são mascarados
+  const raw = JSON.stringify(op.audit);
+  assert.ok(raw.includes(G1), 'JID do grupo deve permanecer para auditoria');
+  assert.ok(!raw.includes('5511988776655'), 'telefone completo não pode vazar no audit');
+  assert.ok(!raw.includes('messageSecret'), 'messageSecret nunca no audit');
+  assert.ok(op.audit.statusJidListCount > 0);
+  assert.ok(op.audit.statusJidListDomains && typeof op.audit.statusJidListDomains === 'object');
+  // histórico expõe o audit
+  const pub = hist.buildPublicationRecord(op);
+  assert.ok(pub.audit, 'registro do histórico deve carregar audit');
+});
+
+// ---------- privacidade: JIDs de contato mascarados em todas as saídas ----------
+test('contatos/LIDs mascarados no histórico e no storyOpsForAccount; payload dry-run sanitizado', () => {
+  const PN = '5511988776655@s.whatsapp.net';
+  const LID = '123456789012345@lid';
+  writeOps({ opX: baseOp({
+    mentionJids: [G1, PN], groupJids: [G1], contactJids: [PN],
+    notices: [
+      { target: G1, ok: true, noticeId: 'N1', at: 1 },
+      { target: PN, ok: true, noticeId: 'N2', at: 1 },
+      { target: LID, ok: false, error: 'x', at: 1 }
+    ],
+    payload: { statusJidList: [PN, LID, '66@lid'], statusMentions: [G1, PN], statusJidListCount: 3 }
+  })});
+  const pub = hist.getStoryOpDetail('opX');
+  const raw = JSON.stringify(pub);
+  assert.ok(!raw.includes('5511988776655'), 'telefone não pode vazar no registro');
+  assert.ok(!raw.includes('123456789012345'), 'LID completo não pode vazar');
+  assert.ok(raw.includes(G1), 'grupo permanece legível');
+  assert.ok(pub.contactMentions[0].targetMasked === true);
+  // notices exportadas também mascaradas
+  const noticeTargets = pub.notices.map(n => n.target).join(',');
+  assert.ok(!noticeTargets.includes('5511988776655'));
+  // payload legado sanitizado: sem lista integral
+  assert.ok(!raw.includes('"statusJidList":['), 'statusJidList integral não pode ser exposto');
+  assert.ok(pub.audit && pub.audit.statusJidListCount === 3);
+  // storyOpsForAccount (relatório por conta) também mascarado
+  const ops = svc.storyOpsForAccount('acc_div2', 10);
+  const opX = ops[0];
+  const rawOps = JSON.stringify(opX);
+  assert.ok(!rawOps.includes('5511988776655'), 'storyOpsForAccount não pode vazar telefone');
 });

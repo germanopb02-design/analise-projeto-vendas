@@ -10369,6 +10369,7 @@ async function openStoryOpDetail(opId) {
     <div class="card" style="margin:0;">
       <div class="card-head"><h3>Publicação ${escapeHtml(pub.operationId || '')}</h3>
         <p>${escapeHtml(STORY_TYPE_LABEL[pub.publicationType] || pub.publicationType || '')} · conta ${escapeHtml(pub.accountName || pub.accountId || '—')} (${escapeHtml(pub.accountRole || 'sem função')}) · ${escapeHtml(fmtStoryDate(pub.publishedAt || pub.createdAt))}${pub.statusId ? ` · status ${escapeHtml(maskJid(pub.statusId))}` : ''}${pub.media ? ` · ${escapeHtml(pub.media.kind)}` : ''}</p></div>
+      ${pub.audit ? '<p><small>Payload transmitido: ' + escapeHtml(JSON.stringify({ mentions: pub.audit.statusMentionsCount, jidList: pub.audit.statusJidListCount, domains: pub.audit.statusJidListDomains })) + '</small></p>' : ''}
       <p><strong>Story:</strong> ${escapeHtml(STORY_STATE_LABEL[pub.storyState] || pub.storyState || '—')}${pub.statusId ? ' — statusId aceito pelo servidor' : pub.storyState === 'published' ? '' : ' — sem statusId'}</p>
       <p><strong>Confirmação visual:</strong> ${escapeHtml(VISUAL_LABEL[pub.visualConfirmation] || pub.visualConfirmation || '—')} — o protocolo não expõe a renderização do cartão no chat do grupo; confirmação depende de observação humana. ${visualBtns}</p>
       ${pub.groupCount || pub.contactCount ? `<h4>Menções (${(pub.groupMentions || []).length} grupo(s), ${(pub.contactMentions || []).length} contato(s))</h4>

@@ -377,6 +377,46 @@ function saveStoryOps(ops) {
 // Tipo de publicação derivado dos dados EFETIVAMENTE transmitidos
 // (statusMentions = mentionJids resolvidos), não da seleção da UI.
 // null = registro antigo sem o campo → histórico marca incompleto.
+// Mascara JID de usuário para auditoria: grupos (@g.us) permanecem
+// legíveis (necessários para conferir a menção); telefones/LIDs têm o
+// miolo ocultado — identificadores pessoais não vão para logs/relatórios.
+// Versão sanitizada do payload p/ exportação (UI/IPC): remove a lista
+// integral de destinatários e mascara JIDs de usuário — grupos ficam
+// legíveis. Nunca altera o objeto original transmitido.
+function sanitizePayloadForExport(payload) {
+  if (!payload || typeof payload !== 'object') return payload || null;
+  if (!Array.isArray(payload.statusJidList)) return payload;
+  const list = payload.statusJidList;
+  return {
+    ...payload,
+    statusMentions: Array.isArray(payload.statusMentions) ? payload.statusMentions.map(maskAuditJid) : payload.statusMentions,
+    statusJidListCount: payload.statusJidListCount ?? list.length,
+    statusJidListDomains: payload.statusJidListDomains || list.reduce((acc, j) => {
+      const d = String(j).split('@')[1] || '?'; acc[d] = (acc[d] || 0) + 1; return acc;
+    }, {}),
+    statusJidListSample: (payload.statusJidListSample || list.slice(0, 10)).map(maskAuditJid),
+    statusJidList: undefined
+  };
+}
+
+// notices[] p/ exportação: target mascarado (grupos legíveis, usuários
+// ocultos). noticeId/ok/error permanecem — são o diagnóstico real.
+function sanitizeNoticesForExport(notices) {
+  return (Array.isArray(notices) ? notices : []).map(n =>
+    n && typeof n === 'object' ? { ...n, target: maskAuditJid(n.target) } : n);
+}
+
+function maskAuditJid(jid) {
+  const s = String(jid || '');
+  if (/@g\.us$/.test(s)) return s;
+  const [user, domain] = s.split('@');
+  if (!domain) return s.slice(0, 4) + '…';
+  const u = String(user);
+  const keepHead = Math.min(4, Math.max(0, u.length - 4));
+  const keepTail = u.length > 8 ? 4 : 0;
+  return `${u.slice(0, keepHead)}${'•'.repeat(Math.max(0, u.length - keepHead - keepTail))}${u.slice(u.length - keepTail)}@${domain}`;
+}
+
 function derivePublicationType(op) {
   if (!op || typeof op !== 'object' || !Object.prototype.hasOwnProperty.call(op, 'mentionJids')) return null;
   const mentions = Array.isArray(op.mentionJids) ? op.mentionJids : [];
@@ -463,7 +503,9 @@ function storyOpsForAccount(accountId, limit = 25) {
       audienceStats: o.audienceStats || null,
       privacyStatus: o.privacyStatus || null,
       notices: Array.isArray(o.notices) ? o.notices.map(n => ({
-        target: n.target, ok: !!n.ok, uncertain: !!n.uncertain,
+        // Alvos de contato são telefones/LIDs — mascarados antes de
+        // sair do serviço; grupos permanecem legíveis p/ auditoria.
+        target: maskAuditJid(n.target), ok: !!n.ok, uncertain: !!n.uncertain,
         noticeId: n.noticeId || null, error: n.error || null
       })) : [],
       // Correlação receipt→op: snapshot agregado por id vigiado
@@ -1533,7 +1575,7 @@ class StoryBaileysV7Service {
         engine: ENGINE, state: op.stage, stage: 'notices', resumed: true,
         operationId: op.opId, statusId: statusKey.id,
         mentionsValid: mentionJids.length, audience: op.audienceCount || 0,
-        notices: op.notices, error: String((err && err.message) || err).slice(0, 300),
+        notices: sanitizeNoticesForExport(op.notices), error: String((err && err.message) || err).slice(0, 300),
         at: Date.now()
       };
       this.emit();
@@ -1551,7 +1593,7 @@ class StoryBaileysV7Service {
       engine: ENGINE, state: op.stage, stage: 'done', resumed: true,
       operationId: op.opId, statusId: statusKey.id,
       mentionsValid: mentionJids.length, audience: op.audienceCount || 0,
-      notices: op.notices, at: Date.now()
+      notices: sanitizeNoticesForExport(op.notices), at: Date.now()
     };
     this.emit();
     return op.audienceCount || 0;
@@ -1635,7 +1677,7 @@ class StoryBaileysV7Service {
       if (mentionJids.some(j => /@s\.whatsapp\.net$/.test(j))) {
         const resolved = await this._resolveStatusMentionJids(mentionJids);
         if (resolved.length !== mentionJids.length || resolved.some((j, i) => j !== mentionJids[i])) {
-          this.log(`Menções de contato resolvidas PN→LID: [${mentionJids.join(', ')}] → [${resolved.join(', ')}].`);
+          this.log(`Menções de contato resolvidas PN→LID (${resolved.length}): [${resolved.map(maskAuditJid).join(', ')}].`);
         }
         mentionJids = resolved;
       }
@@ -1823,7 +1865,7 @@ class StoryBaileysV7Service {
           throw err;
         }
       }
-      this.log(`Story: ${mentionJids.length} menção(ões) nativa(s) [${mentionJids.join(', ')}], audiência ${audience.length}/${audienceTotal} destinatário(s) (${groupsOk} grupo(s) resolvidos, ${groupsFail} falha(s); participantes: ${audienceStats.pn} PN, ${audienceStats.lidOnly} só-LID, ${audienceStats.unresolved} não resolvidos, ${audienceStats.unnormalized} não normalizados${pnLidEquiv.size ? `, ${pnLidEquiv.size / 2} equivalência(s) PN↔LID` : ''})${isDiagPlain ? ` [diag:${mode}]` : ''}${strictAudience ? ' [estrito]' : ''}.`);
+      this.log(`Story: ${mentionJids.length} menção(ões) nativa(s) [${mentionJids.map(maskAuditJid).join(', ')}], audiência ${audience.length}/${audienceTotal} destinatário(s) (${groupsOk} grupo(s) resolvidos, ${groupsFail} falha(s); participantes: ${audienceStats.pn} PN, ${audienceStats.lidOnly} só-LID, ${audienceStats.unresolved} não resolvidos, ${audienceStats.unnormalized} não normalizados${pnLidEquiv.size ? `, ${pnLidEquiv.size / 2} equivalência(s) PN↔LID` : ''})${isDiagPlain ? ` [diag:${mode}]` : ''}${strictAudience ? ' [estrito]' : ''}.`);
 
       // Privacidade real da conta (somente leitura) — o status_setting
       // declarado DERIVA dela via privacyToStatusSetting: 'contacts'→
@@ -1951,7 +1993,9 @@ class StoryBaileysV7Service {
           mentionsValid: mentionJids.length, audience: audience.length,
           audienceStats, privacyStatus, groupReport,
           groupErrors: groupErrors.length ? groupErrors : null,
-          payload: op.payload,
+          // Payload sai sanitizado p/ a UI — statusJidList integral
+          // (telefones/LIDs) nunca deixa o serviço.
+          payload: sanitizePayloadForExport(op.payload),
           at: Date.now()
         };
         this.emit();
@@ -1962,6 +2006,26 @@ class StoryBaileysV7Service {
       op.audienceCount = audience.length;
       op.audienceStats = audienceStats;
       op.privacyStatus = privacyStatus;
+      // Diagnóstico sanitizado do payload EFETIVAMENTE transmitido (item
+      // 7 da missão): JIDs de contatos mascarados (telefone/LID são
+      // dados pessoais), grupos mantidos (necessários para auditoria),
+      // audiência resumida por domínio + amostra mascarada — nunca
+      // messageSecret, tokens ou credenciais.
+      op.audit = {
+        capturedAt: Date.now(),
+        destination: 'status@broadcast',
+        statusMentions: mentionJids.map(maskAuditJid),
+        statusMentionsCount: mentionJids.length,
+        statusJidListCount: audience.length,
+        statusJidListDomains: audience.reduce((acc, j) => {
+          const d = String(j).split('@')[1] || '?';
+          acc[d] = (acc[d] || 0) + 1; return acc;
+        }, {}),
+        statusJidListSample: audience.slice(0, 10).map(maskAuditJid),
+        media: imagePath ? { path: imagePath, kind: isVideoPath(imagePath) ? 'video' : 'image' } : null,
+        caption: caption ? '[presente]' : null,
+        statusSetting: effSetting || null
+      };
       this._opSave(op);
       this.lastStoryResult = {
         engine: ENGINE, state: 'publishing', stage: 'relay',
@@ -2020,7 +2084,7 @@ class StoryBaileysV7Service {
         audienceStats, privacyStatus,
         groupErrors: groupErrors.length ? groupErrors : null,
         groupReport,
-        notices: op.notices,
+        notices: sanitizeNoticesForExport(op.notices),
         at: Date.now()
       };
       this.emit();
@@ -2047,7 +2111,7 @@ class StoryBaileysV7Service {
         this.lastStoryResult = {
           engine: ENGINE, state: 'notices_failed', stage: 'notices',
           operationId: opId, statusId: err.statusKey.id,
-          notices: op.notices,
+          notices: sanitizeNoticesForExport(op.notices),
           errorCode: err.code || null,
           groupErrors: Array.isArray(err.groupErrors) ? err.groupErrors : (op.groupErrors || null),
           groupReport: op.groupReport || err.groupReport || null,
