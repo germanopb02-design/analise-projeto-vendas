@@ -32,8 +32,8 @@ function instance(accountId, account) {
   };
 }
 
-const PRINCIPAL = { id: 'acc_principal', name: 'PRINCIPAL', principal: true, context: 'vendas', temporary: false };
-const DIVULGACAO = { id: 'acc_div', name: 'TAZ DIVULGAÇÃO', principal: false, context: 'vendas', temporary: false };
+const PRINCIPAL = { id: 'acc_principal', name: 'PRINCIPAL', principal: true, role: 'principal', context: 'vendas', temporary: false };
+const DIVULGACAO = { id: 'acc_div', name: 'TAZ DIVULGAÇÃO', principal: false, role: 'divulgacao', context: 'vendas', temporary: false };
 const LOJAS = { id: 'acc_lojas', name: 'LOJAS', principal: false, context: 'lojas', temporary: false };
 
 const GROUP_JID = '120363999@g.us';
@@ -167,7 +167,7 @@ const read = rel => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 test('main.js: helpers de política de divulgação espelham o monitor', () => {
   const main = read('src/main/main.js');
   assert.match(main, /function isDivulgacaoAccountId\(accountId\)/);
-  assert.match(main, /acc\.principal \|\| acc\.temporary/);
+  assert.match(main, /accountRoles\.canDivulgar\(acc\)/);
   assert.match(main, /\(acc\.context \|\| 'vendas'\) === 'vendas'/);
   assert.match(main, /function isGroupThreadRef\(thread\)/);
   assert.match(main, /\/@g\\\.us\$\//);

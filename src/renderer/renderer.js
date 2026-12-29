@@ -1350,8 +1350,10 @@ function renderAccounts(accounts) {
         </div>
         <div class="account-badges">
           <span class="status-badge ${statusKey}">${escapeHtml(statusText)}</span>
-          ${acc.principal ? `<span class="principal-badge" title="Conta principal: importa conversas e puxa/salva links de grupos — bloqueada para spam, aquecimento e filas de envio">${ICONS.star} Principal</span>` : ''}
-          ${!acc.principal && !acc.temporary && (acc.context || 'vendas') === 'vendas' ? `<span class="policy-badge" title="Conta de divulgação: sem download automático de mídia e sem backfill/hidratação de histórico em GRUPOS (inclusive ao abrir a conversa) — contatos privados seguem normais e o envio de mídia ao destinatário (campanhas/respostas) e ações explícitas (salvar anexo/abrir documento) não são afetados">Divulgação · sem mídia automática em grupos</span>` : ''}
+          ${(acc.principal || acc.role === 'principal') ? `<span class="principal-badge" title="Conta principal: importa conversas e puxa/salva links de grupos — bloqueada para spam, aquecimento, filas de envio, Stories e menções">${ICONS.star} Principal</span>` : ''}
+          ${acc.role === 'divulgacao' ? `<span class="policy-badge" title="Conta de divulgação: executa envios, Stories e menções de grupos conforme as configurações do projeto">Divulgação</span>` : ''}
+          ${!acc.principal && acc.role !== 'principal' && acc.role !== 'divulgacao' ? `<span class="policy-badge policy-badge-warn" title="Conta sem classificação de função — o backend bloqueia qualquer transmissão (fail-closed) até ser classificada como Principal ou Divulgação">Não classificada · envios bloqueados</span>` : ''}
+          ${acc.role === 'divulgacao' && !acc.principal && !acc.temporary && (acc.context || 'vendas') === 'vendas' ? `<span class="policy-badge" title="Conta de divulgação: sem download automático de mídia e sem backfill/hidratação de histórico em GRUPOS (inclusive ao abrir a conversa) — contatos privados seguem normais e o envio de mídia ao destinatário (campanhas/respostas) e ações explícitas (salvar anexo/abrir documento) não são afetados">sem mídia automática em grupos</span>` : ''}
           ${acc.restrictedUntil ? `<small class="account-restricted-timer" data-until="${escapeHtml(acc.restrictedUntil)}">${restrictionRemainingLabel(acc.restrictedUntil)}</small>` : ''}
           ${(() => {
             const h = accountHealthById[acc.id];
@@ -1413,6 +1415,11 @@ function renderAccounts(accounts) {
             : `<button class="btn btn-ghost btn-sm btn-set-principal" type="button" data-id="${escapeHtml(acc.id)}" title="Marcar como Principal: importa conversas e puxa/salva links de grupos, nunca envia spam/aquecimento" aria-label="Definir como conta principal">
           ${ICONS.star} Definir Principal
         </button>`}
+        ${acc.temporary ? '' : `<select class="account-role-select" data-id="${escapeHtml(acc.id)}" data-prev="${escapeHtml(acc.role || '')}" title="Função permanente da conta: Principal nunca transmite divulgação; Divulgação executa envios/Stories/menções; sem classificação o backend bloqueia tudo (fail-closed)">
+          <option value="" ${!acc.role && !acc.principal ? 'selected' : ''}>Sem classificação</option>
+          <option value="principal" ${acc.principal || acc.role === 'principal' ? 'selected' : ''}>Principal</option>
+          <option value="divulgacao" ${acc.role === 'divulgacao' ? 'selected' : ''}>Divulgação</option>
+        </select>`}
         <button class="btn btn-ghost btn-sm btn-reset-account" type="button" data-id="${escapeHtml(acc.id)}" title="Recadastrar: encerra a sessão e apaga os dados de acesso — o próximo QR será novo (conversas são mantidas)">
           ${ICONS.retry} Recadastrar
         </button>
@@ -1467,6 +1474,41 @@ function renderAccounts(accounts) {
         renderAccounts(cfgAccounts);
       } finally {
         delete btn.dataset.busy;
+      }
+    });
+
+    const roleSelect = card.querySelector('.account-role-select');
+    if (roleSelect) roleSelect.addEventListener('change', async (e) => {
+      const sel = e.currentTarget;
+      if (sel.dataset.busy) return;
+      sel.dataset.busy = '1';
+      const prev = sel.dataset.prev || '';
+      try {
+        const res = await window.api.setAccountRole(acc.id, sel.value || null);
+        if (!res || !res.success) {
+          appendLog({ message: `[Contas] ${res && res.error ? res.error : 'Falha ao classificar a conta.'}`, type: 'error' });
+          sel.value = prev;
+          return;
+        }
+        const updated = res.account || {};
+        acc.role = updated.role !== undefined ? updated.role : (sel.value || null);
+        acc.principal = !!updated.principal;
+        if (updated.enabled !== undefined) acc.enabled = updated.enabled;
+        sel.dataset.prev = acc.role || '';
+        appendLog({
+          message: acc.role === 'principal'
+            ? `Conta [${acc.name}] classificada como Principal — nunca executa divulgação.`
+            : acc.role === 'divulgacao'
+              ? `Conta [${acc.name}] classificada como Divulgação — autorizada para envios, Stories e menções.`
+              : `Conta [${acc.name}] sem classificação — o backend bloqueia qualquer transmissão até ser classificada.`,
+          type: 'success'
+        });
+        renderAccounts((currentConfig && currentConfig.accounts) || accounts || []);
+      } catch (err) {
+        sel.value = prev;
+        appendLog({ message: `[Contas] Falha ao classificar a conta: ${err && err.message ? err.message : err}`, type: 'error' });
+      } finally {
+        delete sel.dataset.busy;
       }
     });
 
@@ -8531,23 +8573,24 @@ async function checkDispatcherState() {
 async function dispatcherStart() {
   if (isSalesStoriesMode()) {
     const entries = storyMentionGroupEntries();
-    const hasSelection = storyMentionGroups === 'all'
+    const contactCount = (storyMentionContacts || []).length;
+    const hasGroupSelection = storyMentionGroups === 'all'
       ? entries.length > 0
       : (Array.isArray(storyMentionGroups) && storyMentionGroups.length > 0);
-    if (!hasSelection) {
+    if (!hasGroupSelection && !contactCount) {
       const msg = entries.length
-        ? 'Selecione ao menos um grupo para mencionar no Story (ou marque "Todos os grupos ativos").'
-        : 'Nenhum grupo ativo para mencionar no Story. Sincronize os grupos na aba Grupos.';
+        ? 'Selecione ao menos um grupo ou contato para mencionar no Story (ou marque "Todos os grupos ativos").'
+        : 'Nenhum grupo ou contato configurado para menção no Story. Sincronize os grupos na aba Grupos ou cadastre um contato no card "Contatos mencionados".';
       appendLog({ message: `[Vendas] Disparo de Story bloqueado: ${msg}`, type: 'warn' });
       return;
     }
     // Trava extra no disparo: seleção "Todos" pode ter crescido depois
     // da marcação (novos grupos sincronizados) ou a config pode ter
-    // vindo editada — o limite de 5 menções precisa aparecer ANTES do
-    // backend recusar, não como falha no meio do lote.
-    const selCount = storyMentionGroups === 'all' ? entries.length : storyMentionGroups.length;
+    // vindo editada — o limite de 5 alvos (grupos + contatos) precisa
+    // aparecer ANTES do backend recusar, não como falha no meio do lote.
+    const selCount = (storyMentionGroups === 'all' ? entries.length : (Array.isArray(storyMentionGroups) ? storyMentionGroups.length : 0)) + contactCount;
     if (selCount > 5) {
-      appendLog({ message: `[Vendas] Disparo de Story bloqueado: ${selCount} grupos selecionados — o limite de menção nativa é 5 por Status. Desmarque "Todos" e escolha até 5 grupos manualmente.`, type: 'warn' });
+      appendLog({ message: `[Vendas] Disparo de Story bloqueado: ${selCount} alvos de menção selecionados (grupos + contatos) — o limite de menção nativa é 5 por Status. Reduza a seleção antes de disparar.`, type: 'warn' });
       return;
     }
   }
@@ -8853,9 +8896,10 @@ function connectedVendasAccounts() {
   return vendasAccounts().filter(a => String(a.status || '') === 'Conectado');
 }
 
-// A conta Principal nunca entra em grupos — ela só importa conversas.
+// Somente contas classificadas DIVULGAÇÃO entram em grupos — a Principal
+// nunca, e conta sem classificação fica fora (fail-closed, como o backend).
 function joinEligibleAccounts() {
-  return connectedVendasAccounts().filter(a => !a.principal);
+  return connectedVendasAccounts().filter(a => a.role === 'divulgacao');
 }
 
 function selectedJoinAccounts() {
@@ -10218,3 +10262,135 @@ init().catch(error => {
     console.error('Falha fatal na inicialização do renderer:', error, fallbackError);
   }
 });
+
+// ===== Histórico de Stories — auditoria por publicação e por menção =====
+// Estados: Story e notices e visual são trilhas SEPARADAS. ACK ≠ entrega ≠
+// leitura ≠ cartão renderizado. visualConfirmation só muda por ação humana
+// (botões Confirmar/Rejeitar) — nunca por ACK ou receipt.
+const storyOpsTbody = document.getElementById('storyOpsTbody');
+const storyOpsTable = document.getElementById('storyOpsTable');
+const storyOpsEmpty = document.getElementById('storyOpsEmpty');
+const storyOpDetail = document.getElementById('storyOpDetail');
+const btnStoryHistoryRefresh = document.getElementById('btnStoryHistoryRefresh');
+
+const STORY_TYPE_LABEL = {
+  story_only: 'Story comum',
+  story_with_group_mentions: 'Story + menções de grupo',
+  story_with_contact_mentions: 'Story + menção de contato',
+  legacy_incomplete: 'Histórico incompleto (registro antigo)',
+  dry_run: 'Simulação (dry-run)'
+};
+const STORY_STATE_LABEL = {
+  pending: 'Pendente', publishing: 'Publicando', published: 'Publicado',
+  failed: 'Falhou', unknown: 'Desconhecido', dry_run: 'Simulação'
+};
+const NOTICE_STATE_LABEL = {
+  pending: 'Pendente', sending: 'Enviando', sent: 'Enviada',
+  acknowledged: 'ACK do servidor', delivered: 'Entregue',
+  partially_delivered: 'Entrega parcial', failed: 'Falhou', unknown: 'Desconhecido',
+  not_applicable: 'Não se aplica'
+};
+const VISUAL_LABEL = {
+  pending: 'Pendente (verificação humana)', confirmed: 'Confirmado',
+  rejected: 'Rejeitado', not_applicable: '—'
+};
+const NOTICE_BADGE_CLASS = {
+  pending: 'status-badge-neutral', sending: 'status-badge-neutral',
+  sent: 'status-badge-neutral', acknowledged: 'status-badge-info',
+  delivered: 'status-badge-success', partially_delivered: 'status-badge-warn',
+  failed: 'status-badge-danger', unknown: 'status-badge-warn',
+  not_applicable: 'status-badge-neutral'
+};
+
+function fmtStoryDate(ts) {
+  const d = ts ? new Date(Number(ts)) : null;
+  return d && !isNaN(d) ? d.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—';
+}
+function maskJid(jid) {
+  const s = String(jid || '');
+  return s.length > 14 ? `${s.slice(0, 10)}…${s.slice(-8)}` : s || '—';
+}
+function storyNoticesSummary(pub) {
+  const total = (pub.groupMentions || []).length + (pub.contactMentions || []).length;
+  if (!total) return '—';
+  const ok = [...(pub.groupMentions || []), ...(pub.contactMentions || [])].filter(m => m.ack).length;
+  const del = [...(pub.groupMentions || []), ...(pub.contactMentions || [])].filter(m => m.state === 'delivered').length;
+  const fail = [...(pub.groupMentions || []), ...(pub.contactMentions || [])].filter(m => m.state === 'failed' || m.state === 'unknown').length;
+  return `${ok}/${total} ACK · ${del} entrega · ${fail} falha`;
+}
+
+async function renderStoryOpsHistory() {
+  if (!storyOpsTbody) return;
+  try {
+    const res = await window.api.getStoryHistory({ context: appContext, limit: 100 });
+    const pubs = res && res.success && Array.isArray(res.publications) ? res.publications : [];
+    storyOpsTbody.innerHTML = '';
+    storyOpsEmpty.style.display = pubs.length ? 'none' : '';
+    if (storyOpsTable) storyOpsTable.style.display = pubs.length ? '' : 'none';
+    for (const pub of pubs) {
+      const tr = document.createElement('tr');
+      tr.style.cursor = 'pointer';
+      const groupNames = (pub.groupMentions || []).map(m => m.groupName || maskJid(m.groupJid)).join(', ') || '—';
+      const noticeCls = NOTICE_BADGE_CLASS[pub.noticeState] || 'status-badge-neutral';
+      tr.innerHTML = `
+        <td title="${escapeHtml(pub.createdAt || '')}">${escapeHtml(fmtStoryDate(pub.publishedAt || pub.createdAt))}</td>
+        <td>${escapeHtml(pub.accountName || pub.accountId || '—')}</td>
+        <td>${escapeHtml(STORY_TYPE_LABEL[pub.publicationType] || pub.publicationType || '—')}</td>
+        <td title="${escapeHtml(groupNames)}">${escapeHtml(groupNames.length > 40 ? groupNames.slice(0, 40) + '⬦' : groupNames)}</td>
+        <td>${escapeHtml(STORY_STATE_LABEL[pub.storyState] || pub.storyState || '—')}</td>
+        <td><span class="status-badge ${noticeCls}">${escapeHtml(NOTICE_STATE_LABEL[pub.noticeState] || pub.noticeState || '—')}</span> <small>${escapeHtml(storyNoticesSummary(pub))}</small></td>
+        <td>${escapeHtml(VISUAL_LABEL[pub.visualConfirmation] || pub.visualConfirmation || '—')}</td>`;
+      tr.addEventListener('click', () => openStoryOpDetail(pub.operationId));
+      storyOpsTbody.appendChild(tr);
+    }
+  } catch (e) {
+    storyOpsTbody.innerHTML = '';
+    if (storyOpsEmpty) { storyOpsEmpty.textContent = `Falha ao carregar histórico: ${e && e.message || e}`; storyOpsEmpty.style.display = ''; }
+  }
+}
+
+async function openStoryOpDetail(opId) {
+  if (!storyOpDetail) return;
+  const res = await window.api.getStoryOpDetail(opId);
+  const pub = res && res.success ? res.publication : null;
+  if (!pub) { storyOpDetail.style.display = 'none'; return; }
+  const mentionRows = [...(pub.groupMentions || []), ...(pub.contactMentions || [])].map(m => {
+    const label = m.kind === 'group' ? (m.groupName || maskJid(m.groupJid)) : `Contato ${maskJid(m.target)}`;
+    const jid = m.kind === 'group' ? m.groupJid : m.target;
+    const res2 = m.resolution ? ` · resolução: ${m.resolution.status}${m.resolution.participants != null ? ` (${m.resolution.participants} participantes${m.resolution.resolved != null ? `, ${m.resolution.resolved} resolvidos` : ''})` : ''}` : '';
+    const receipts = `entrega ${m.receipts.delivered} · leitura ${m.receipts.read}`;
+    const err = m.error ? ` · erro: ${m.error}` : '';
+    return `<tr><td>${escapeHtml(label)}<br><small>${escapeHtml(maskJid(jid))}</small></td>
+      <td>${escapeHtml(NOTICE_STATE_LABEL[m.state] || m.state || '—')}<br><small>${escapeHtml(m.transmitResult || '')}${escapeHtml(res2)}<br>${escapeHtml(receipts)}${escapeHtml(err)}</small></td></tr>`;
+  }).join('');
+  const visualBtns = ['confirmed', 'rejected', 'pending'].map(v =>
+    `<button class="btn btn-ghost btn-xs" data-visual="${v}" type="button">${v === 'confirmed' ? 'Confirmar cartão' : v === 'rejected' ? 'Rejeitar' : 'Voltar a pendente'}</button>`).join(' ');
+  storyOpDetail.innerHTML = `
+    <div class="card" style="margin:0;">
+      <div class="card-head"><h3>Publicação ${escapeHtml(pub.operationId || '')}</h3>
+        <p>${escapeHtml(STORY_TYPE_LABEL[pub.publicationType] || pub.publicationType || '')} · conta ${escapeHtml(pub.accountName || pub.accountId || '—')} (${escapeHtml(pub.accountRole || 'sem função')}) · ${escapeHtml(fmtStoryDate(pub.publishedAt || pub.createdAt))}${pub.statusId ? ` · status ${escapeHtml(maskJid(pub.statusId))}` : ''}${pub.media ? ` · ${escapeHtml(pub.media.kind)}` : ''}</p></div>
+      <p><strong>Story:</strong> ${escapeHtml(STORY_STATE_LABEL[pub.storyState] || pub.storyState || '—')}${pub.statusId ? ' — statusId aceito pelo servidor' : pub.storyState === 'published' ? '' : ' — sem statusId'}</p>
+      <p><strong>Confirmação visual:</strong> ${escapeHtml(VISUAL_LABEL[pub.visualConfirmation] || pub.visualConfirmation || '—')} — o protocolo não expõe a renderização do cartão no chat do grupo; confirmação depende de observação humana. ${visualBtns}</p>
+      ${pub.groupCount || pub.contactCount ? `<h4>Menções (${(pub.groupMentions || []).length} grupo(s), ${(pub.contactMentions || []).length} contato(s))</h4>
+      <div class="table-wrap"><table class="data-table"><thead><tr><th>Alvo</th><th>Resultado individual</th></tr></thead><tbody>${mentionRows}</tbody></table></div>` :
+      `<p><em>${pub.publicationType === 'story_only' ? 'Story publicado — nenhuma menção de grupo.' : 'Nenhuma menção registrada nesta publicação.'}</em></p>`}
+      ${pub.legacyIncomplete ? '<p><small>Registro antigo: criado antes da auditoria detalhada — dados de menções podem estar incompletos.</small></p>' : ''}
+      ${pub.error ? `<p><small>Erro: ${escapeHtml(pub.error)}</small></p>` : ''}
+    </div>`;
+  storyOpDetail.style.display = '';
+  storyOpDetail.querySelectorAll('[data-visual]').forEach(b => b.addEventListener('click', async () => {
+    const r = await window.api.setStoryVisualConfirmation(opId, b.dataset.visual);
+    if (r && r.success) { appendLog({ message: `[Stories] Visual ${b.dataset.visual} registrado para ${opId}.`, type: 'info' }); openStoryOpDetail(opId); renderStoryOpsHistory(); }
+    else appendLog({ message: `[Stories] Falha ao registrar visual: ${r && r.error || 'erro'}`, type: 'error' });
+  }));
+}
+
+if (btnStoryHistoryRefresh) btnStoryHistoryRefresh.addEventListener('click', renderStoryOpsHistory);
+
+// Recarrega quando a aba de configurações é exibida e na inicialização.
+(function hookStoryHistoryTab() {
+  const tabs = document.querySelectorAll('[data-tab="settings"]');
+  tabs.forEach(t => t.addEventListener('click', () => setTimeout(renderStoryOpsHistory, 50)));
+  window.addEventListener('app-ready', renderStoryOpsHistory);
+  setTimeout(renderStoryOpsHistory, 1500);
+})();

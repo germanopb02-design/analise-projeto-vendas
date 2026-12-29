@@ -45,6 +45,8 @@ const { pickRecheckBatch, RECHECK_MAX_ATTEMPTS, inviteFailureDiag, pendingDiagOf
 const chatQuarantine = require('../services/chatQuarantine');
 const tempCleanup = require('../services/tempAccountCleanup');
 const { getStoryV7Service, storyOpsForAccount } = require('../services/storyBaileysV7Service');
+const accountRoles = require('../services/accountRoles');
+const storyHistory = require('../services/storyHistory');
 const { extractWhatsAppSnapshot, extractAccountDetails, extractProfilePhotos, readChatIdentity, resolveContactMessageViaStore, extractChatMessages, loadEarlierChatMessages, markChatRead, bindAccountProfileEvents, bindChatIdentityEvents, openChatForHistory, extractRenderedMedia, sweepChatMedia, extractChatImageMedia, extractChatAudioMedia, extractUnmatchedChatImages, extractStoreMedia, checkGroupInvite, joinGroupInvite, joinGroupInviteViaAcceptPage, hideCommunityForGroup, exitCommunityForGroup, archiveChatByJid, inspectChatsCommunity, findCommunityForGroup, checkGroupSendPermission, leaveGroupViaPage, sendTextMessageViaStore, sendTextMessageViaDom, sendContactMessageViaStore, openChatForReply, sendMediaMessageViaStore, mimeForAttachment } = require('../services/waWebStore');
 const { applyWhatsAppProfile } = require('../services/accountProfile');
 const profileCache = require('../services/profileCache');
@@ -263,7 +265,7 @@ function conversationAccountAllowed(accountId, context = activeContext) {
 // seguem normais; principal e lojas não são afetados.
 function isDivulgacaoAccountId(accountId) {
   const acc = (config.accounts || []).find(a => a.id === accountId);
-  if (!acc || acc.principal || acc.temporary) return false;
+  if (!acc || !accountRoles.canDivulgar(acc)) return false;
   return (acc.context || 'vendas') === 'vendas';
 }
 
@@ -665,7 +667,7 @@ conversationMonitor.setOnLog(sendLogToUI);
 // saída automática (debounce por conta; a conta Principal nunca participa).
 conversationMonitor.onNoSendGroup = ({ accountId } = {}) => {
   const acc = (config.accounts || []).find(a => a.id === accountId);
-  if (!acc || acc.principal || acc.temporary || (acc.context || 'vendas') !== 'vendas') return;
+  if (!acc || !accountRoles.canDivulgar(acc) || (acc.context || 'vendas') !== 'vendas') return;
   scheduleNoSendSweep(accountId);
 };
 // Chat de comunidade/avisos detectado no snapshot: o monitor já quarentenou
@@ -963,6 +965,29 @@ ipcMain.handle('story-dry-run', async () => {
 
 // Diagnóstico READ-ONLY do WhatsApp Web (etapa 'updates'): coleta evidência
 // do DOM da conta sem clicar em nada e sem publicar Story.
+ipcMain.handle('get-story-history', (_e, { context, accountId, limit } = {}) => {
+  try {
+    return { success: true, publications: storyHistory.listStoryHistory({ context: context || activeContext, accountId, limit: limit || 100 }) };
+  } catch (err) { return { success: false, error: String(err && err.message || err), publications: [] }; }
+});
+
+ipcMain.handle('get-story-op-detail', (_e, { opId } = {}) => {
+  try {
+    const detail = storyHistory.getStoryOpDetail(opId);
+    return detail ? { success: true, publication: detail } : { success: false, error: 'Operação não encontrada.' };
+  } catch (err) { return { success: false, error: String(err && err.message || err) }; }
+});
+
+// Confirmação visual MANUAL do cartão de menção — único caminho que
+// altera visualConfirmation (ACK/receipt nunca confirmam visual).
+ipcMain.handle('set-story-visual-confirmation', (_e, { opId, value } = {}) => {
+  const res = storyHistory.setStoryVisualConfirmation(opId, value);
+  if (res.success) {
+    sendLogToUI({ timestamp: new Date().toLocaleTimeString(), message: `[Stories] Confirmação visual da op ${opId}: ${value}.`, type: 'info' });
+  }
+  return res;
+});
+
 ipcMain.handle('diagnose-story-web', async (_e, { accountId } = {}) => {
   try { return await dispatcher.diagnoseStoryWebStatus(accountId); }
   catch (e) { return { ok: false, stage: 'ipc', detail: String(e && e.message || e) }; }
@@ -1520,7 +1545,7 @@ ipcMain.handle('toggle-account', (_event, { id, enabled }) => {
   const acc = (config.accounts || []).find(a => a.id === id);
   if (acc) {
     // Conta principal nunca entra na rotação de envios — proteção contra queda.
-    if (acc.principal && enabled) {
+    if (accountRoles.isPrincipal(acc) && enabled) {
       return { success: false, error: 'Conta principal não entra nos envios — ela só importa conversas e puxa links de grupos.' };
     }
     acc.enabled = enabled;
@@ -1539,11 +1564,49 @@ ipcMain.handle('set-principal-account', (_event, { id, principal } = {}) => {
   const ctx = acc.context || 'lojas';
   if (principal) {
     (config.accounts || []).forEach(a => {
-      if ((a.context || 'lojas') === ctx) a.principal = a.id === id;
+      if ((a.context || 'lojas') === ctx) {
+        a.principal = a.id === id;
+        if (a.id === id) a.role = 'principal';
+        else if (a.role === 'principal') a.role = null;
+      }
     });
     acc.enabled = false;
   } else {
     acc.principal = false;
+    // Desmarcar Principal NÃO promove a DIVULGAÇÃO: a conta fica sem
+    // classificação (fail-closed) até ser classificada explicitamente.
+    if (acc.role === 'principal') acc.role = null;
+  }
+  saveConfig(config);
+  emitAppState();
+  return { success: true, account: acc };
+});
+
+// Classificação explícita e persistente da função da conta.
+// role: 'principal' | 'divulgacao' | null (remove classificação → bloqueada).
+// 'principal' impõe unicidade por contexto (mesma regra do flag legado).
+ipcMain.handle('set-account-role', (_event, { id, role } = {}) => {
+  const acc = (config.accounts || []).find(a => a.id === id);
+  if (!acc) return { success: false, error: 'Conta não encontrada' };
+  const clean = role == null ? null : String(role).trim().toLowerCase();
+  if (clean !== null && clean !== 'principal' && clean !== 'divulgacao') {
+    return { success: false, error: "Função inválida — use 'principal', 'divulgacao' ou remova a classificação." };
+  }
+  if (clean === 'principal') {
+    const ctx = acc.context || 'lojas';
+    (config.accounts || []).forEach(a => {
+      if ((a.context || 'lojas') === ctx && a.id !== id) {
+        if (a.principal) a.principal = false;
+        if (a.role === 'principal') a.role = null;
+      }
+    });
+    acc.principal = true;
+    acc.enabled = false;
+  } else if (clean === 'divulgacao') {
+    acc.role = 'divulgacao';
+    if (acc.principal) acc.principal = false;
+  } else {
+    acc.role = null;
   }
   saveConfig(config);
   emitAppState();
@@ -1900,6 +1963,7 @@ ipcMain.handle('get-warmup-config', () => {
         connected: status === 'Conectado' && hasLivePage,
         enabled: !!acc.enabled,
         principal: !!acc.principal,
+        role: accountRoles.normalizeRole(acc),
         phone: acc.phone || '',
         waName: acc.waName || '',
         waProfilePic: acc.waProfilePic || ''
@@ -3808,6 +3872,8 @@ ipcMain.handle('send-conversation-reply', async (_event, { accountId, contactPho
   const cleanText = String(text || '').trim();
   if (!cleanText) return fail('Digite uma mensagem.');
   if (!account) return fail('Conta não encontrada.');
+  try { accountRoles.assertCanDivulgar(account, 'resposta em conversa'); }
+  catch (roleErr) { return fail(roleErr.message); }
   const phone = String(contactPhone || '').replace(/\D/g, '');
   if (!phone) return fail('Número do contato inválido.');
   // TTL: envio único leva segundos — se a página travar no evaluate, o lock
@@ -3948,6 +4014,8 @@ ipcMain.handle('send-conversation-contact', async (_event, { accountId, contactP
   if (!name) return fail('Informe o nome do contato.');
   if (contactDigits.length < 10 || contactDigits.length > 15) return fail('Telefone do contato inválido — use DDI + DDD + número.');
   if (!account) return fail('Conta não encontrada.');
+  try { accountRoles.assertCanDivulgar(account, 'envio de contato em conversa'); }
+  catch (roleErr) { return fail(roleErr.message); }
   const phone = String(contactPhone || '').replace(/\D/g, '');
   if (!phone) return fail('Número do contato da conversa inválido.');
   const releaseLock = accountLock.tryAcquire(accountId, 4 * 60 * 1000, 'envio de contato');
@@ -4036,6 +4104,8 @@ ipcMain.handle('send-conversation-attachments', async (_event, { accountId, cont
     return { success: false, error: reason, durationMs: Date.now() - startedAt, results: [] };
   };
   if (!account) return fail('Conta não encontrada.');
+  try { accountRoles.assertCanDivulgar(account, 'envio de anexos em conversa'); }
+  catch (roleErr) { return fail(roleErr.message); }
   const phone = String(contactPhone || '').replace(/\D/g, '');
   if (!phone) return fail('Número do contato inválido.');
   const files = Array.isArray(attachments) ? attachments.slice(0, 10) : [];
@@ -5781,7 +5851,7 @@ function detectDuplicateGroupMemberships(context = 'vendas') {
     for (const accId of c.excess) {
       const acc = (config.accounts || []).find(a =>
         String(a.id) === String(accId) && (a.context || 'vendas') === context);
-      if (!acc || acc.temporary || acc.principal) continue;
+      if (!acc || !accountRoles.canDivulgar(acc)) continue;
       const member = (index.get(c.base) || new Map()).get(accId) || {};
       scheduleDuplicateGroupExit(acc, {
         jid: member.jid || c.jid,
@@ -5818,7 +5888,7 @@ function rearmDuplicateGroupExit(account, info) {
 // o sync seguinte detecta a colisão de novo e retenta (nunca apaga à toa).
 async function exitDuplicateGroupMembership(account, info) {
   const jid = String((info && info.jid) || '');
-  if (!account || !jid || account.temporary || account.principal) return { skipped: true };
+  if (!account || !jid || !accountRoles.canDivulgar(account)) return { skipped: true };
   if ((account.context || 'vendas') !== 'vendas') return { skipped: true };
   const name = String((info && info.name) || '');
   const keeper = String((info && info.keeper) || '');
@@ -5991,7 +6061,7 @@ async function exitDuplicateGroupMembership(account, info) {
 // 10min nem o debounce de 30min do scheduler (mínimo de 2min entre
 // tentativas para não martelar o WhatsApp).
 async function drainDuplicateExitsForAccount(account) {
-  if (!account || account.temporary || account.principal || (account.context || 'vendas') !== 'vendas') {
+  if (!account || !accountRoles.canDivulgar(account) || (account.context || 'vendas') !== 'vendas') {
     return { skipped: true, drained: 0 };
   }
   const principalIds = new Set((config.accounts || []).filter(a => a.principal).map(a => String(a.id)));
@@ -6032,7 +6102,7 @@ async function drainDuplicateExitsForAccount(account) {
 }
 
 async function sweepNoSendGroupsForAccount(account, { maxGroups = 8 } = {}) {
-  if (!account || account.principal || account.temporary || (account.context || 'vendas') !== 'vendas') {
+  if (!account || !accountRoles.canDivulgar(account) || (account.context || 'vendas') !== 'vendas') {
     return { skipped: true, left: 0 };
   }
   // Operações de grupos disparadas pelo usuário (puxar/entrar/verificar)
@@ -6439,7 +6509,7 @@ function scheduleNoSendSweep(accountId, delayMs = 8000) {
   const timer = setTimeout(() => {
     noSendSweepTimers.delete(accountId);
     const acc = (config.accounts || []).find(a => a.id === accountId);
-    if (!acc || acc.principal || acc.temporary || (acc.context || 'vendas') !== 'vendas') {
+    if (!acc || !accountRoles.canDivulgar(acc) || (acc.context || 'vendas') !== 'vendas') {
       noSendSweepRetries.delete(accountId);
       return;
     }
@@ -6478,7 +6548,7 @@ function scheduleNoSendSweep(accountId, delayMs = 8000) {
 // e ao fim da sincronização automática de cada conta.
 function sweepAllNoSendGroups() {
   (config.accounts || [])
-    .filter(a => (a.context || 'vendas') === 'vendas' && !a.principal && !a.temporary)
+    .filter(a => (a.context || 'vendas') === 'vendas' && accountRoles.canDivulgar(a))
     .forEach((a, i) => scheduleNoSendSweep(a.id, 3000 + i * 2500));
 }
 
@@ -6560,10 +6630,10 @@ ipcMain.handle('join-group-links', async (_event, { accountIds = [], assignments
   if (!links.length) {
     return { success: false, error: 'Nenhum grupo disponível para entrar — puxe os links primeiro.' };
   }
-  // A conta Principal nunca entra em grupos — proteção no backend também.
-  const eligible = listVendasAccounts().filter(a => (accountIds || []).includes(a.id) && !a.principal);
+  // Somente contas classificadas DIVULGAÇÃO entram em grupos — fail-closed.
+  const eligible = listVendasAccounts().filter(a => (accountIds || []).includes(a.id) && accountRoles.canDivulgar(a));
   if (!eligible.length) {
-    return { success: false, error: 'Nenhuma conta elegível selecionada — a conta Principal não entra em grupos.' };
+    return { success: false, error: 'Nenhuma conta elegível selecionada — contas PRINCIPAL ou não classificadas não entram em grupos.' };
   }
   const linksByCode = new Map(links.map(l => [String(l.code), l]));
   const claimed = new Set();

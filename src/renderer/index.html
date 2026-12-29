@@ -543,6 +543,34 @@
             <span>Todos os grupos ativos</span>
           </label>
           <div id="storyGroupsList" class="story-groups-list"></div>
+        </div>
+        <div class="card" id="storyOpsHistoryCard" style="margin-top:14px;">
+          <div class="card-head">
+            <h3>Histórico de Stories</h3>
+            <p>Cada publicação registrada — Story comum ou Story com menção nativa de grupo — com resultado individual de cada menção. ACK ≠ entrega ≠ leitura ≠ confirmação visual.</p>
+          </div>
+          <div class="queue-actions" style="margin-bottom:8px;">
+            <button id="btnStoryHistoryRefresh" class="btn btn-ghost btn-xs" type="button">Atualizar</button>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table" id="storyOpsTable">
+              <thead>
+                <tr>
+                  <th>Data</th>
+                  <th>Conta</th>
+                  <th>Tipo</th>
+                  <th>Grupos mencionados</th>
+                  <th>Story</th>
+                  <th>Notices</th>
+                  <th>Visual</th>
+                </tr>
+              </thead>
+              <tbody id="storyOpsTbody"></tbody>
+            </table>
+          </div>
+          <div id="storyOpsEmpty" class="field-meta" style="display:none;">Nenhuma publicação de Story registrada ainda.</div>
+          <div id="storyOpDetail" class="story-detail" style="display:none;margin-top:10px;"></div>
+        </div>
           <div class="story-contacts-block" style="margin-top:10px;">
             <label class="field-label" for="storyMentionContactsInput">Contatos mencionados no Story <span class="field-meta" style="font-weight:normal">(opcional — um por linha: telefone ou JID)</span></label>
             <textarea id="storyMentionContactsInput" class="input" rows="3" placeholder="5511999887766&#10;551188877766@s.whatsapp.net&#10;12345678901234@lid" spellcheck="false"></textarea>

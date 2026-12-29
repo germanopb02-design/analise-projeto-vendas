@@ -1,4 +1,4 @@
-﻿const { test } = require('node:test');
+const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
@@ -6,6 +6,14 @@ const path = require('path');
 
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wa-story-'));
 process.env.WHATSAPP_MULTI_DATA_DIR = tempDir;
+// Regra de função fail-closed: os serviços de Story dos testes usam o
+// accountId default ('default') — classificado DIVULGAÇÃO no config de teste.
+fs.writeFileSync(path.join(tempDir, 'config.json'), JSON.stringify({
+  accounts: [
+    { id: 'default', name: 'default', enabled: true, context: 'vendas', role: 'divulgacao' },
+    { id: 'acc_story_t', name: 'St', enabled: true, context: 'vendas', role: 'divulgacao' }
+  ]
+}));
 
 const Dispatcher = require('../src/services/dispatcher');
 const groupStore = require('../src/services/groupStore');
@@ -119,7 +127,7 @@ test('publishStoriesViaBaileys sem grupos resolvidos NÃO cai no fallback Web', 
 test('publishStoriesForConnectedAccounts respeita accountGuard e sendBudget', async () => {
   const accountGuard = require('../src/services/accountGuard');
   const sendBudget = require('../src/services/sendBudget');
-  const account = { id: 'acc_story', name: 'Conta Story', enabled: true, context: 'vendas' };
+  const account = { id: 'acc_story', name: 'Conta Story', enabled: true, context: 'vendas', role: 'divulgacao' };
   const config = {
     activeContext: 'vendas',
     accounts: [account],
@@ -586,9 +594,12 @@ test('Stories: apenas contas de divulgação são elegíveis — Principal/Lojas
   // Regra única no manager: contexto Vendas + não-principal + não-temporária.
   const fn = storySvcSrc.match(/isEligibleCfg\(acc\) \{[\s\S]*?\n  \}/);
   assert.ok(fn, 'isEligibleCfg existe');
-  assert.match(fn[0], /!acc\.principal/);
+  assert.match(fn[0], /accountRoles\.canDivulgar\(acc\)/);
   assert.match(fn[0], /!acc\.temporary/);
   assert.match(fn[0], /\(acc\.context \|\| 'vendas'\) === 'vendas'/);
+  // Trava fail-closed na entrada de publicação: principal/sem role nem
+  // chegam ao socket — ACCOUNT_ROLE_FORBIDDEN antes de transmitir.
+  assert.match(storySvcSrc, /assertAccountCanDivulgar\(this\.accountId/);
   // accountStatus expõe a flag para o renderer filtrar painel/contador.
   assert.match(storySvcSrc, /eligible: this\.isEligibleCfg\(cfgAcc\)/);
   assert.match(storySvcSrc, /eligibleCount: accounts\.filter/);
@@ -814,7 +825,7 @@ test('Stories NUNCA caem no fallback Web — todo resultado retorna true sem pub
       fetchGroups: async () => [{ jid: '120@g.us', name: 'G' }],
       publishStoryForGroup: publishImpl
     };
-    const config = { activeContext: 'vendas', accounts: [{ id: 'acc_st', name: 'St', enabled: true, context: 'vendas' }] };
+    const config = { activeContext: 'vendas', accounts: [{ id: 'acc_st', name: 'St', enabled: true, context: 'vendas', role: 'divulgacao' }] };
     const { dispatcher } = makeDispatcher({ config, storyService: fakeSvc });
     dispatcher.isRunning = true;
     dispatcher.pickAllSalesCampaigns = () => [{ ref: 'main', text: 'oi', photos: [] }];
@@ -859,7 +870,7 @@ test('resumo do lote Baileys separa sucessos de falhas (Timed Out não vira "2/2
   };
   const config = {
     activeContext: 'vendas',
-    accounts: [{ id: 'acc_st', name: 'St', enabled: true, context: 'vendas' }]
+    accounts: [{ id: 'acc_st', name: 'St', enabled: true, context: 'vendas', role: 'divulgacao' }]
   };
   const { dispatcher, logs } = makeDispatcher({ config, storyService: fakeSvc });
   dispatcher.isRunning = true;
@@ -951,7 +962,7 @@ test('lote Baileys liga storyPublishGuard nas contas e desliga ao final', async 
   };
   const config = {
     activeContext: 'vendas',
-    accounts: [{ id: 'acc_st', name: 'St', enabled: true, context: 'vendas' }]
+    accounts: [{ id: 'acc_st', name: 'St', enabled: true, context: 'vendas', role: 'divulgacao' }]
   };
   const { dispatcher } = makeDispatcher({ config, storyService: fakeSvc });
   dispatcher.isRunning = true;
@@ -1016,7 +1027,7 @@ test('lote Baileys emite resumo por conta (sucesso/falha) ao final da sequência
     fetchGroups: async () => [{ jid: '120@g.us', name: 'G' }],
     publishStoryForGroup: async () => 3
   };
-  const config = { activeContext: 'vendas', accounts: [{ id: 'acc_st', name: 'St', enabled: true, context: 'vendas' }] };
+  const config = { activeContext: 'vendas', accounts: [{ id: 'acc_st', name: 'St', enabled: true, context: 'vendas', role: 'divulgacao' }] };
   const { dispatcher, logs } = makeDispatcher({ config, storyService: fakeSvc });
   dispatcher.isRunning = true;
   dispatcher.pickAllSalesCampaigns = () => [{ ref: 'main', text: 'oi', photos: [] }];
@@ -1095,7 +1106,7 @@ test('fallback Web DESATIVADO para Stories mesmo com setting storyBaileysTimeout
       fetchGroups: async () => [{ jid: '120@g.us', name: 'G' }],
       publishStoryForGroup: async () => { throw new Error('Timed Out — relay sem resposta em 30s; resultado incerto'); }
     };
-    const config = { activeContext: 'vendas', accounts: [{ id: 'acc_st', name: 'St', enabled: true, context: 'vendas' }] };
+    const config = { activeContext: 'vendas', accounts: [{ id: 'acc_st', name: 'St', enabled: true, context: 'vendas', role: 'divulgacao' }] };
     const { dispatcher, logs } = makeDispatcher({ config, storyService: fakeSvc });
     dispatcher.isRunning = true;
     dispatcher.pickAllSalesCampaigns = () => [{ ref: 'main', text: 'oi', photos: [] }];
@@ -1250,7 +1261,7 @@ test('installUSyncChunking fatia executeUSyncQuery em lotes e mescla resultados'
 test('via Web: "sem opção de Status" conta como FALHA — resumo nunca diz 1 sucesso', async () => {
   const accountGuard = require('../src/services/accountGuard');
   const sendBudget = require('../src/services/sendBudget');
-  const account = { id: 'acc_story_websum', name: 'St WebSum', enabled: true, context: 'vendas' };
+  const account = { id: 'acc_story_websum', name: 'St WebSum', enabled: true, context: 'vendas', role: 'divulgacao' };
   const config = {
     activeContext: 'vendas',
     accounts: [account],
@@ -1402,7 +1413,7 @@ test('falha em status@broadcast permanece destacada com causa e ação no lote',
 
 test('bad-request no Baileys marca a conta para o fallback/bloqueio explícito', async () => {
   const { dispatcher } = makeDispatcher({
-    config: { activeContext: 'vendas', accounts: [{ id: 'acc_st', name: 'St', enabled: true, context: 'vendas' }] },
+    config: { activeContext: 'vendas', accounts: [{ id: 'acc_st', name: 'St', enabled: true, context: 'vendas', role: 'divulgacao' }] },
     storyService: {
       getStatus: () => ({ available: true, accounts: [{ accountId: 'acc_st', accountName: 'St', status: 'Conectado', eligible: true }] }),
       fetchGroups: async () => [{ jid: '120@g.us', name: 'G' }],
@@ -1419,7 +1430,7 @@ test('maybeStoryBlockedFallback modo mark grava bloqueado_whatsapp_status e loga
   const { dispatcher, logs } = makeDispatcher({
     config: {
       activeContext: 'vendas',
-      accounts: [{ id: 'acc_bl', name: 'Bl', enabled: true, context: 'vendas' }],
+      accounts: [{ id: 'acc_bl', name: 'Bl', enabled: true, context: 'vendas', role: 'divulgacao' }],
       contexts: { vendas: { salesItems: [{ id: 's1', text: 'peça', category: 'story' }] } }
     }
   });
@@ -1639,7 +1650,7 @@ test('diagnóstico por conta: lastStoryResult exposto no status e renderizado', 
 function makeStrictConfig(mentionGroups) {
   return {
     activeContext: 'vendas',
-    accounts: [{ id: 'acc_strict', name: 'Conta Strict', enabled: true, context: 'vendas' }],
+    accounts: [{ id: 'acc_strict', name: 'Conta Strict', enabled: true, context: 'vendas', role: 'divulgacao' }],
     contexts: { vendas: { salesItems: [{ id: 'item_strict_1', text: 'story strict', category: 'story' }] } },
     settings: {
       campaignTargets: 'stories',
@@ -1678,6 +1689,95 @@ test('start() bloqueia "Todos" quando groupStore tem >5 grupos ativos', () => {
   }
   const { dispatcher } = makeDispatcher({ config: makeStrictConfig('all') });
   const res = dispatcher.start();
+  assert.equal(res.success, false);
+  assert.match(res.message, /limitada a 5/);
+});
+
+// ===== Portão de menções: grupos + contatos (start) =====
+
+function makeMentionConfig({ groups, contacts }) {
+  const cfg = makeStrictConfig(groups);
+  cfg.settings.storyMentionContacts = contacts;
+  return cfg;
+}
+
+function startWithStubbedPublish(config) {
+  const { dispatcher, logs } = makeDispatcher({
+    config,
+    storyService: makeV7StoryService([])
+  });
+  // Isola o portão: o lote real não deve rodar no teste — só validamos
+  // a decisão do start(). O stub evita qualquer publicação simulada.
+  dispatcher.publishStoriesViaBaileys = async () => true;
+  dispatcher.publishStoriesForConnectedAccounts = async () => {};
+  const res = dispatcher.start();
+  return { res, logs, dispatcher };
+}
+
+test('start() permite Story somente com contato (sem grupo)', () => {
+  const { res, dispatcher } = startWithStubbedPublish(makeMentionConfig({
+    groups: [], contacts: ['558396616637']
+  }));
+  assert.equal(res.success, true, `contato isolado deveria iniciar: ${res.message || ''}`);
+  dispatcher.isRunning = false;
+});
+
+test('start() permite Story somente com grupo (sem contato)', () => {
+  const { res, dispatcher } = startWithStubbedPublish(makeMentionConfig({
+    groups: ['120363111111111111@g.us'], contacts: []
+  }));
+  assert.equal(res.success, true, `grupo isolado deveria iniciar: ${res.message || ''}`);
+  dispatcher.isRunning = false;
+});
+
+test('start() permite grupo + contato dentro do limite combinado', () => {
+  const { res, dispatcher } = startWithStubbedPublish(makeMentionConfig({
+    groups: ['120363111111111111@g.us', '120363222222222222@g.us'],
+    contacts: ['558396616637', '5511999887766@s.whatsapp.net']
+  }));
+  assert.equal(res.success, true, `2 grupos + 2 contatos deveriam iniciar: ${res.message || ''}`);
+  dispatcher.isRunning = false;
+});
+
+test('start() bloqueia total combinado >5 alvos (3 grupos + 3 contatos)', () => {
+  const { res } = startWithStubbedPublish(makeMentionConfig({
+    groups: ['120363111111111111@g.us', '120363222222222222@g.us', '120363333333333333@g.us'],
+    contacts: ['558396616637', '5511999887766', '5521977665544']
+  }));
+  assert.equal(res.success, false);
+  assert.match(res.message, /limitada a 5/);
+});
+
+test('start() bloqueia Story sem nenhum alvo de menção', () => {
+  const { res } = startWithStubbedPublish(makeMentionConfig({ groups: [], contacts: [] }));
+  assert.equal(res.success, false);
+  assert.match(res.message, /grupo ou contato/i);
+});
+
+test('start() não contabiliza contatos inválidos nem duplicados', () => {
+  // 4 grupos + 1 contato válido (digitado como telefone E como JID —
+  // mesma pessoa, dedup) + entradas inválidas = 5 alvos → permitido.
+  // Se inválidos/duplicados contassem, o total seria >5 e bloquearia.
+  const fourGroups = Array.from({ length: 4 }, (_, i) => `1203630000000001${i}@g.us`);
+  const { res, dispatcher } = startWithStubbedPublish(makeMentionConfig({
+    groups: fourGroups,
+    contacts: [
+      '558396616637', '558396616637@s.whatsapp.net', // mesmo PN 2x → 1 alvo
+      'abc@lid', '@lid', '12345@g.us', 'grupo@broadcast', ''
+    ]
+  }));
+  assert.equal(res.success, true, `4 grupos + 1 contato dedupado deveriam iniciar: ${res.message || ''}`);
+  dispatcher.isRunning = false;
+});
+
+test('start() bloqueia quando contatos duplicados + grupos somam >5', () => {
+  // 4 grupos + 2 contatos válidos distintos = 6 → bloqueio (duplicados
+  // do mesmo contato não contam duas vezes).
+  const fourGroups = Array.from({ length: 4 }, (_, i) => `1203630000000002${i}@g.us`);
+  const { res } = startWithStubbedPublish(makeMentionConfig({
+    groups: fourGroups,
+    contacts: ['558396616637', '558396616637@s.whatsapp.net', '5511999887766']
+  }));
   assert.equal(res.success, false);
   assert.match(res.message, /limitada a 5/);
 });
@@ -1734,8 +1834,8 @@ function makeTwoAccountConfig(mentionGroups) {
   return {
     activeContext: 'vendas',
     accounts: [
-      { id: 'acc_A', name: 'Conta A', enabled: true, context: 'vendas' },
-      { id: 'acc_B', name: 'Conta B', enabled: true, context: 'vendas' }
+      { id: 'acc_A', name: 'Conta A', enabled: true, context: 'vendas', role: 'divulgacao' },
+      { id: 'acc_B', name: 'Conta B', enabled: true, context: 'vendas', role: 'divulgacao' }
     ],
     contexts: { vendas: { salesItems: [{ id: 'item_iso_1', text: 'story iso', category: 'story' }] } },
     settings: {

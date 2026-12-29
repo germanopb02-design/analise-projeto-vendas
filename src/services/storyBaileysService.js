@@ -9,7 +9,8 @@
 // └─────────────────────────────────────────────────────────────────┘
 const path = require('path');
 const fs = require('fs');
-const { DATA_DIR } = require('./storage');
+const { DATA_DIR, loadConfig } = require('./storage');
+const accountRoles = require('./accountRoles');
 const { richLog, describeBaileysClose } = require('./logFormat');
 const forensic = require('./forensicLogger');
 
@@ -896,6 +897,9 @@ class StoryBaileysService {
   // UNIÃO dos participantes — espelha o caminho Web, que posta 1 story
   // por item por conta.
   async publishStoryForGroup({ groupJid, groupJids, groupName, imagePath, text, statusJidListMax, statusJidMode, diagMode }) {
+    // Regra permanente: somente contas DIVULGAÇÃO publicam Stories —
+    // bloqueio fail-closed antes de qualquer transmissão.
+    accountRoles.assertAccountCanDivulgar(this.accountId, 'publishStoryForGroup (Stories v6)', () => loadConfig());
     if (!this.sock || this.status !== 'Conectado') {
       throw new Error('Módulo de Stories não conectado.');
     }
@@ -1412,7 +1416,7 @@ class StoryBaileysManager {
   // de painel, contador, auto-pair e "Refazer tudo" — ela não publica
   // Stories em grupos e um QR para ela só gerava sessão fantasma.
   isEligibleCfg(acc) {
-    return !!(acc && acc.id && !acc.principal && !acc.temporary && (acc.context || 'vendas') === 'vendas');
+    return !!(acc && acc.id && !acc.temporary && (acc.context || 'vendas') === 'vendas' && accountRoles.canDivulgar(acc));
   }
 
   eligibleAccounts() {

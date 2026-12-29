@@ -6,6 +6,13 @@ const path = require('path');
 
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wa-forensic-'));
 process.env.WHATSAPP_MULTI_DATA_DIR = tempDir;
+// Regra de função fail-closed: contas usadas pelos serviços de Story
+// neste arquivo são classificadas DIVULGAÇÃO no config de teste.
+fs.writeFileSync(path.join(tempDir, 'config.json'), JSON.stringify({
+  accounts: ['acc_fx', 'acc_to', 'acc_meta', 'acc_d1', 'acc_d2', 'acc_d3'].map(id => ({
+    id, name: id, enabled: true, context: 'vendas', role: 'divulgacao'
+  }))
+}));
 
 const forensic = require('../src/services/forensicLogger');
 const appLogger = require('../src/services/logger');
@@ -424,7 +431,7 @@ test('itens bloqueados carregam texto/fotos completas para reenvio e listBlocked
   const { dispatcher } = makeDispatcherStub({
     config: {
       activeContext: 'vendas',
-      accounts: [{ id: 'acc_ui', name: 'Ui', enabled: true, context: 'vendas' }],
+      accounts: [{ id: 'acc_ui', name: 'Ui', enabled: true, context: 'vendas', role: 'divulgacao' }],
       contexts: { vendas: { salesItems: [{ id: 's1', text: 'peça completa', photos: [photoPath], category: 'story' }] } }
     }
   });
@@ -451,7 +458,7 @@ test('retryBlockedStoriesToGroups sem página conectada mantém itens pendentes'
   const { dispatcher, logs } = makeDispatcherStub({
     config: {
       activeContext: 'vendas',
-      accounts: [{ id: 'acc_rt', name: 'Rt', enabled: true, context: 'vendas' }],
+      accounts: [{ id: 'acc_rt', name: 'Rt', enabled: true, context: 'vendas', role: 'divulgacao' }],
       contexts: { vendas: { salesItems: [{ id: 's1', text: 'peça', photos: [], category: 'story' }] } },
       settings: {}
     }
@@ -486,7 +493,7 @@ test('reenvio com fila parada (isRunning=false) entrega de verdade — honorRunn
     instanceManager: { getInstance: () => ({ page: fakePage, status: 'Conectado' }) },
     config: {
       activeContext: 'vendas',
-      accounts: [{ id: 'acc_fr', name: 'Fr', enabled: true, context: 'vendas' }],
+      accounts: [{ id: 'acc_fr', name: 'Fr', enabled: true, context: 'vendas', role: 'divulgacao' }],
       contexts: { vendas: { salesItems: [{ id: 's1', text: 'peça', photos: [photoPath], category: 'story' }] } },
       settings: { minContactDelay: 1, maxContactDelay: 1 }
     }
@@ -550,7 +557,7 @@ test("maybeStoryBlockedFallback modo 'groups' grava desfecho em story-blocked.js
   const { dispatcher } = makeDispatcherStub({
     config: {
       activeContext: 'vendas',
-      accounts: [{ id: 'acc_gm', name: 'Gm', enabled: true, context: 'vendas' }],
+      accounts: [{ id: 'acc_gm', name: 'Gm', enabled: true, context: 'vendas', role: 'divulgacao' }],
       contexts: { vendas: { salesItems: [{ id: 's1', text: 'peça', photos: [], category: 'story' }] } },
       settings: {}
     }
@@ -734,7 +741,7 @@ function makeStoryDispatcherWithSvc(svcImpl) {
     () => {},
     () => ({
       activeContext: 'vendas',
-      accounts: [{ id: 'acc_cb', name: 'Cb', enabled: true, context: 'vendas' }],
+      accounts: [{ id: 'acc_cb', name: 'Cb', enabled: true, context: 'vendas', role: 'divulgacao' }],
       contexts: { vendas: { salesItems: [{ id: 's1', text: 'peça', photos: [], category: 'story' }] } },
       settings: { storyMentionGroups: ['120363@g.us'], salesMsgPick: { story: 'all' }, minCharDelay: 1, maxCharDelay: 1, minContactDelay: 0, maxContactDelay: 0 }
     }),
@@ -831,7 +838,7 @@ test('mark é idempotente: mesmo item não duplica em story-blocked.json', async
   const { dispatcher } = makeDispatcherStub({
     config: {
       activeContext: 'vendas',
-      accounts: [{ id: 'acc_dd', name: 'Dd', enabled: true, context: 'vendas' }],
+      accounts: [{ id: 'acc_dd', name: 'Dd', enabled: true, context: 'vendas', role: 'divulgacao' }],
       contexts: { vendas: { salesItems: [{ id: 's1', text: 'peça', photos: [], category: 'story' }] } }
     }
   });
@@ -858,7 +865,7 @@ test('retry ignora itens arquivados como pendentes e marca enviando→estado fin
   const { dispatcher } = makeDispatcherStub({
     config: {
       activeContext: 'vendas',
-      accounts: [{ id: 'acc_z', name: 'Z', enabled: true, context: 'vendas' }],
+      accounts: [{ id: 'acc_z', name: 'Z', enabled: true, context: 'vendas', role: 'divulgacao' }],
       contexts: { vendas: { salesItems: [] } },
       settings: {}
     }
@@ -884,7 +891,7 @@ function makeGroupsFallbackDispatcher(fileEntries) {
   const { dispatcher, logs } = makeDispatcherStub({
     config: {
       activeContext: 'vendas',
-      accounts: [{ id: 'acc_g', name: 'G', enabled: true, context: 'vendas' }],
+      accounts: [{ id: 'acc_g', name: 'G', enabled: true, context: 'vendas', role: 'divulgacao' }],
       contexts: { vendas: { salesItems: [{ id: 's1', text: 'peça', photos: [], category: 'story' }] } },
       settings: { salesMsgPick: { story: 'all' } }
     }
@@ -945,7 +952,7 @@ test('bad-request aborta campanhas restantes da MESMA conta no lote', async () =
   // 2 itens Story: sem o abort, a 2ª campanha repetiria o relay recusado.
   dispatcher.getConfig = () => ({
     activeContext: 'vendas',
-    accounts: [{ id: 'acc_ab', name: 'Ab', enabled: true, context: 'vendas' }],
+    accounts: [{ id: 'acc_ab', name: 'Ab', enabled: true, context: 'vendas', role: 'divulgacao' }],
     contexts: { vendas: { salesItems: [
       { id: 's1', text: 'peça 1', photos: [], category: 'story' },
       { id: 's2', text: 'peça 2', photos: [], category: 'story' }
@@ -961,7 +968,7 @@ test('storyPublishGuard ativo faz fallback→grupos pular a conta (sem concorrer
   storyPublishGuard.clear();
   const { dispatcher } = makeDispatcherStub({
     instanceManager: { getInstance: () => ({ page: { isClosed: () => false }, status: 'Conectado' }) },
-    config: { accounts: [{ id: 'acc_pg', name: 'Pg', enabled: true, context: 'vendas' }], contexts: {}, settings: {} }
+    config: { accounts: [{ id: 'acc_pg', name: 'Pg', enabled: true, context: 'vendas', role: 'divulgacao' }], contexts: {}, settings: {} }
   });
   storyPublishGuard.begin('acc_pg');
   try {
@@ -995,7 +1002,7 @@ test('mutex serializa retry + archive em story-blocked.json (sem lost-update)', 
     { at: '2026-12-23T03:00:00Z', accountId: 'acc_m', accountName: 'M', campaignRef: 's1', label: 'var', reason: 'bloqueado_whatsapp_status', status: 'bloqueado', groups: ['1@g.us'], text: 'y' }
   ]));
   const { dispatcher } = makeDispatcherStub({
-    config: { accounts: [{ id: 'acc_m', name: 'M', enabled: true, context: 'vendas' }], contexts: { vendas: { salesItems: [] } }, settings: {} }
+    config: { accounts: [{ id: 'acc_m', name: 'M', enabled: true, context: 'vendas', role: 'divulgacao' }], contexts: { vendas: { salesItems: [] } }, settings: {} }
   });
   // Sem página → retry marca skipped/pendente; archive marca o resolvido.
   // Concorrentes: o mutex garante que os DOIS efeitos sobrevivam no arquivo.

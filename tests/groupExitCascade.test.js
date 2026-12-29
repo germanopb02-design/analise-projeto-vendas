@@ -52,7 +52,7 @@ test('saídas pendentes têm retentativa periódua — não dependem de gatilho'
   assert.match(main, /noSendSweepInterval\.unref\(\)/);
   // Escopo preservado: só contas de divulgação vendas, nunca principal/temporary
   const sweepAll = main.slice(main.indexOf('function sweepAllNoSendGroups'), main.indexOf('const NO_SEND_SWEEP_INTERVAL_MS'));
-  assert.match(sweepAll, /!a\.principal && !a\.temporary/);
+  assert.match(sweepAll, /accountRoles\.canDivulgar\(a\)/);
   assert.match(sweepAll, /'vendas'\) === 'vendas'/);
 });
 
@@ -96,7 +96,7 @@ test('não-regressão: backoff de saída, no-send e guards de conta intactos', (
   const sweepStart = main.indexOf('async function sweepNoSendGroupsForAccount');
   const sweepEnd = main.indexOf('ipcMain.handle', sweepStart);
   const sweep = main.slice(sweepStart, sweepEnd > sweepStart ? sweepEnd : undefined);
-  assert.match(sweep, /account\.principal \|\| account\.temporary/);
+  assert.match(sweep, /accountRoles\.canDivulgar\(account\)/);
   assert.match(sweep, /accountGuard\.isBlocked\(account\.id\)/);
   assert.match(sweep, /groupPullRunning \|\| groupJoinRunning \|\| groupRecheckRunning/);
 });

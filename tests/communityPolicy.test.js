@@ -132,7 +132,7 @@ test('persistSyncedGroups: grupo community do snapshot não entra no catálogo',
 test('não-regressão: no-send, principal e lojas preservados', () => {
   // Sweep de no-send continua intacto
   assert.match(main, /sweepNoSendGroupsForAccount/);
-  assert.match(main, /account\.principal \|\| account\.temporary/);
+  assert.match(main, /accountRoles\.canDivulgar\(account\)/);
   // Exit de comunidade respeita conta temporária no hook
   const hookIdx = main.indexOf('conversationMonitor.onCommunityChat');
   const hookSlice = main.slice(hookIdx, hookIdx + 600);

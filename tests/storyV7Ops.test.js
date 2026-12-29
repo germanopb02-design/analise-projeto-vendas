@@ -16,6 +16,13 @@ beforeEach(() => {
   for (const f of ['story-ops.json', 'story-privacy.json']) {
     try { fs.rmSync(path.join(process.env.WHATSAPP_MULTI_DATA_DIR, f), { force: true }); } catch (e) {}
   }
+  // Regra de função fail-closed: as contas dos testes precisam estar
+  // classificadas como DIVULGAÇÃO no config persistido.
+  fs.writeFileSync(path.join(process.env.WHATSAPP_MULTI_DATA_DIR, 'config.json'), JSON.stringify({
+    accounts: ['acc_ops', 'acc_priv2', 'acc_A', 'acc_B'].map(id => ({
+      id, name: id, enabled: true, context: 'vendas', role: 'divulgacao'
+    }))
+  }));
 });
 
 const { StoryBaileysV7Service } = require('../src/services/storyBaileysV7Service');
@@ -274,6 +281,35 @@ test('recusa definitiva do servidor → failed → retry seguro republica', asyn
   const count = await s.publishStoryForGroup(params);
   assert.strictEqual(calls.sendMessage, 2, 'recusa definitiva permite retry');
   assert.ok(count >= 1);
+});
+
+test('NACK do servidor (Boom) preserva ackStatusCode/payload no op e no lastStoryResult', async () => {
+  const s = makeService();
+  const nack = new Error('Server rejected the message');
+  nack.output = { statusCode: 479, payload: { statusCode: 479, error: 'smax-invalid', message: 'stanza rejected' } };
+  nack.data = { servers: ['lid'] };
+  const { sock } = fakeSock({
+    sendImpl: async () => { throw nack; },
+    privacy: { status: 'contacts' }
+  });
+  s.sock = sock; s.status = 'Conectado';
+  const params = baseParams({ contactJids: ['130739358171254@lid'] });
+  await assert.rejects(s.publishStoryForGroup(params), /Server rejected/);
+  const r = s.lastStoryResult;
+  assert.strictEqual(r.state, 'failed');
+  assert.ok(r.serverError, 'serverError precisa existir');
+  assert.strictEqual(r.serverError.ackStatusCode, 479);
+  assert.strictEqual(r.serverError.ackPayload.error, 'smax-invalid');
+  assert.deepStrictEqual(r.serverError.data, { servers: ['lid'] });
+  assert.strictEqual(r.serverError.stage, 'relay');
+  assert.deepStrictEqual(r.serverError.mentionJidDomains.slice().sort(), ['g.us', 'lid'].sort());
+  // persistido na operação para auditoria pós-falha
+  const opId = r.serverError.opId;
+  assert.ok(opId, 'opId registrado no serverError');
+  const op = s._opLoad(opId);
+  assert.ok(op.serverError, 'op.serverError persistido');
+  assert.strictEqual(op.serverError.ackStatusCode, 479);
+  assert.strictEqual(op.stage, 'failed');
 });
 
 test('retry após completed retorna audienceCount sem chamar socket', async () => {
@@ -1144,6 +1180,106 @@ test('diagMode remove contatos — sonda nunca vaza menção de contato', async 
   }));
   const opts = sock.lastCall.opts;
   assert.deepStrictEqual(opts.statusMentions, [G1], 'single = só 1 grupo, sem contatos');
+});
+
+// ── Resolução PN→LID das menções de contato ────────────────────────
+// Causa raiz do NACK 400 (Teste B real): <mentioned_users> carrega o
+// JID literal — PN de usuário migrado para LID é rejeitado pelo
+// servidor. O serviço resolve via lidMapping do socket antes do envio.
+
+function fakeSockWithLidMapping(mapping = {}) {
+  const base = fakeSock();
+  base.sock.signalRepository = {
+    lidMapping: {
+      getLIDForPN: async (pn, opts) => {
+        base.calls.lidLookups = (base.calls.lidLookups || 0) + 1;
+        if (opts && opts.useUSync === false) return mapping[pn] || null;
+        return mapping[pn] || null;
+      }
+    }
+  };
+  return base;
+}
+
+test('contato PN com mapeamento LID vai para statusMentions como @lid', async () => {
+  const s = makeService();
+  const { sock } = fakeSockWithLidMapping({
+    '5511999887766@s.whatsapp.net': '130739358171254@lid'
+  });
+  s.sock = sock; s.status = 'Conectado';
+  const PN = '5511999887766@s.whatsapp.net';
+  const LID = '130739358171254@lid';
+  await s.publishStoryForGroup(baseParams({ contactJids: [PN] }));
+  const opts = sock.lastCall.opts;
+  assert.ok(opts.statusMentions.includes(LID), 'statusMentions usa o LID resolvido');
+  assert.ok(!opts.statusMentions.includes(PN), 'PN não vaza para o stanza');
+  // A audiência continua recebendo o PN — o Baileys resolve PN→LID
+  // internamente no fan-out (statusJidList).
+  assert.ok(opts.statusJidList.includes(PN), 'audiência mantém o JID de entrada');
+  // Dry-run mostra o payload EFETIVO (JID resolvido), não o digitado.
+  const s2 = makeService();
+  const f2 = fakeSockWithLidMapping({ [PN]: LID });
+  s2.sock = f2.sock; s2.status = 'Conectado';
+  await s2.publishStoryForGroup(baseParams({ contactJids: [PN], dryRun: true }));
+  const op2 = s2._opLoad(s2.lastStoryResult.operationId);
+  assert.ok(op2.payload.statusMentions.includes(LID), 'payload do dry-run reflete o JID resolvido');
+});
+
+test('contato PN sem mapeamento LID mantém o JID original', async () => {
+  const s = makeService();
+  const { sock } = fakeSockWithLidMapping({});
+  s.sock = sock; s.status = 'Conectado';
+  const PN = '551188877766@s.whatsapp.net';
+  await s.publishStoryForGroup(baseParams({ contactJids: [PN] }));
+  const opts = sock.lastCall.opts;
+  assert.ok(opts.statusMentions.includes(PN), 'sem mapeamento o PN é preservado');
+});
+
+test('lidMapping ausente ou com erro não quebra a publicação', async () => {
+  const s = makeService();
+  const { sock } = fakeSock();
+  // Socket sem signalRepository (versões antigas/fakes) — passa direto.
+  s.sock = sock; s.status = 'Conectado';
+  const PN = '551177766655@s.whatsapp.net';
+  await s.publishStoryForGroup(baseParams({ contactJids: [PN] }));
+  assert.ok(sock.lastCall.opts.statusMentions.includes(PN));
+  // signalRepository que lança — também preserva o JID.
+  // (PN diferente: mesmo conteúdo+conta geraria opId idêntico e a
+  // segunda chamada retornaria idempotente sem transmitir.)
+  const PN2 = '551166655544@s.whatsapp.net';
+  const s2 = makeService();
+  const f2 = fakeSock();
+  f2.sock.signalRepository = { lidMapping: { getLIDForPN: async () => { throw new Error('usync down'); } } };
+  s2.sock = f2.sock; s2.status = 'Conectado';
+  await s2.publishStoryForGroup(baseParams({ contactJids: [PN2] }));
+  assert.ok(f2.sock.lastCall.opts.statusMentions.includes(PN2), 'falha de lookup não derruba o envio');
+});
+
+test('PN e LID do mesmo contato resolvem para uma única menção', async () => {
+  const s = makeService();
+  const { sock } = fakeSockWithLidMapping({
+    '5511999887766@s.whatsapp.net': '130739358171254@lid'
+  });
+  s.sock = sock; s.status = 'Conectado';
+  await s.publishStoryForGroup(baseParams({
+    contactJids: ['5511999887766@s.whatsapp.net', '130739358171254@lid']
+  }));
+  const mentions = sock.lastCall.opts.statusMentions;
+  assert.strictEqual(mentions.filter(j => j === '130739358171254@lid').length, 1, 'dedup pós-resolução');
+  assert.ok(!mentions.includes('5511999887766@s.whatsapp.net'), 'PN colapsou no LID');
+});
+
+test('resolução não altera menções de grupo', async () => {
+  const s = makeService();
+  const { sock } = fakeSockWithLidMapping({
+    '5511999887766@s.whatsapp.net': '130739358171254@lid'
+  });
+  s.sock = sock; s.status = 'Conectado';
+  await s.publishStoryForGroup(baseParams({ contactJids: ['5511999887766@s.whatsapp.net'] }));
+  const mentions = sock.lastCall.opts.statusMentions;
+  assert.ok(mentions.includes(G1), 'grupo permanece intacto');
+  assert.ok(mentions.includes('130739358171254@lid'));
+  assert.strictEqual(mentions.length, 2);
 });
 
 // ── Endurecimento: user-part do JID deve ser só dígitos ────────────

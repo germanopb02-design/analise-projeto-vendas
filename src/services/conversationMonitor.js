@@ -1,5 +1,6 @@
 const conversationStore = require('./conversationStore');
 const accountLock = require('./accountLock');
+const accountRoles = require('./accountRoles');
 const { extractWhatsAppSnapshot, extractChatMessages, extractProfilePhotos, extractStoreMedia, loadEarlierChatMessages, openChatForHistory } = require('./waWebStore');
 const profileCache = require('./profileCache');
 const mediaCache = require('./mediaCache');
@@ -84,7 +85,7 @@ function parseJid(jid) {
 function isDivulgacaoInstance(instance) {
   const acc = instance && instance.account;
   if (!acc) return false;
-  if (acc.principal || acc.temporary) return false;
+  if (!accountRoles.canDivulgar(acc)) return false;
   return (acc.context || instance.accountContext || 'vendas') === 'vendas';
 }
 

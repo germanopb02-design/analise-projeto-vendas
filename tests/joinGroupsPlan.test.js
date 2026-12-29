@@ -75,7 +75,7 @@ test('modal tem botão Aleatorizar e bloco de distribuição; script do plano in
 
 test('renderer exclui a Principal da lista/contagem e envia assignments exclusivas', () => {
   const js = read('src/renderer/renderer.js');
-  assert.match(js, /joinEligibleAccounts\(\)[\s\S]*?filter\(a => !a\.principal\)/);
+  assert.match(js, /joinEligibleAccounts\(\)[\s\S]*?filter\(a => a\.role === 'divulgacao'\)/);
   assert.match(js, /renderJoinAccountsList\(eligible, connected\)/);
   assert.match(js, /window\.JoinGroupsPlan/);
   assert.match(js, /\.buildJoinPlan\(accounts, joinAvailableLinks\)/);
@@ -91,7 +91,7 @@ test('preload repassa o payload completo ao IPC', () => {
 test('main filtra Principal e garante um grupo por conta mesmo sem assignments', () => {
   const main = read('src/main/main.js');
   const handler = main.slice(main.indexOf("ipcMain.handle('join-group-links'"));
-  assert.match(handler, /!a\.principal/, 'backend remove a Principal das elegíveis');
+  assert.match(handler, /accountRoles\.canDivulgar\(a\)/, 'backend remove Principal e não classificadas das elegíveis');
   assert.match(handler, /claimed\.has\(code\)/, 'dedupe de códigos entre contas');
   assert.match(handler, /accLinks = perAccount\.get\(account\.id\)/, 'cada conta itera só seus grupos');
   assert.match(handler, /shuffleCopy\(links\)/, 'fallback embaralhado existe');
@@ -99,9 +99,9 @@ test('main filtra Principal e garante um grupo por conta mesmo sem assignments',
 
 test('contador do modal mostra só as contas que efetivamente recebem grupos', async t => {
   const accounts = [
-    { id: 'd1', name: 'Divulga 1', phone: '5583000000002', context: 'vendas', enabled: true, status: 'Conectado' },
-    { id: 'd2', name: 'Divulga 2', phone: '5583000000003', context: 'vendas', enabled: true, status: 'Conectado' },
-    { id: 'd3', name: 'Divulga 3', phone: '5583000000004', context: 'vendas', enabled: true, status: 'Conectado' }
+    { id: 'd1', name: 'Divulga 1', phone: '5583000000002', context: 'vendas', enabled: true, status: 'Conectado', role: 'divulgacao' },
+    { id: 'd2', name: 'Divulga 2', phone: '5583000000003', context: 'vendas', enabled: true, status: 'Conectado', role: 'divulgacao' },
+    { id: 'd3', name: 'Divulga 3', phone: '5583000000004', context: 'vendas', enabled: true, status: 'Conectado', role: 'divulgacao' }
   ];
   // 2 links para 3 contas → só 2 contas participam de fato.
   const availableLinks = [
@@ -184,9 +184,9 @@ async function openPanel(t, accounts, availableLinks) {
 test('modal Entrar em grupos: Principal fora, plano exclusivo e payload correto', async t => {
   const accounts = [
     { id: 'p1', name: 'Principal', phone: '5583000000001', context: 'vendas', enabled: true, status: 'Conectado', principal: true },
-    { id: 'd1', name: 'Divulga 1', phone: '5583000000002', context: 'vendas', enabled: true, status: 'Conectado' },
-    { id: 'd2', name: 'Divulga 2', phone: '5583000000003', context: 'vendas', enabled: true, status: 'Conectado' },
-    { id: 'd3', name: 'Divulga 3', phone: '5583000000004', context: 'vendas', enabled: true, status: 'Conectado' }
+    { id: 'd1', name: 'Divulga 1', phone: '5583000000002', context: 'vendas', enabled: true, status: 'Conectado', role: 'divulgacao' },
+    { id: 'd2', name: 'Divulga 2', phone: '5583000000003', context: 'vendas', enabled: true, status: 'Conectado', role: 'divulgacao' },
+    { id: 'd3', name: 'Divulga 3', phone: '5583000000004', context: 'vendas', enabled: true, status: 'Conectado', role: 'divulgacao' }
   ];
   const availableLinks = Array.from({ length: 5 }, (_, i) => ({
     code: `G${i}`, link: `https://chat.whatsapp.com/G${i}`, subject: `Grupo ${i}`, status: 'available'

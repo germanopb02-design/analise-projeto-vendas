@@ -1,0 +1,227 @@
+'use strict';
+
+// Auditoria e histórico de publicações de Stories.
+// Fonte única: data/story-ops.json (persistência existente — nada é
+// apagado; registros antigos sem campos novos viram 'legacy_incomplete').
+// Este módulo NÃO transmite nada: apenas lê ops e deriva o registro
+// de auditoria por publicação e por menção de grupo.
+//
+// Separação de estados (nunca misturar):
+//   story:    pending|publishing|published|failed|unknown (+dry_run)
+//   notice:   pending|sending|sent|acknowledged|delivered|
+//             partially_delivered|failed|unknown|not_applicable
+//   visual:   pending|confirmed|rejected|not_applicable
+// ACK ≠ entrega ≠ leitura ≠ cartão renderizado. visualConfirmation NUNCA
+// é marcada por ACK/receipt — somente por confirmação humana via IPC.
+
+const { loadStoryOps, saveStoryOps, deriveStoryOpState } = require('./storyBaileysV7Service');
+
+const VISUAL_STATES = new Set(['pending', 'confirmed', 'rejected', 'not_applicable']);
+
+// Estado do Story no vocabulário da missão (deriveStoryOpState usa
+// nomes internos mais granulares — aqui mapeamos para os 5 canônicos).
+function storyStateFor(op) {
+  const canon = deriveStoryOpState(op);
+  const s = canon.story;
+  if (s === 'published' || s === 'dry_run_success') return s === 'dry_run_success' ? 'dry_run' : 'published';
+  if (s === 'publishing_status' || s === 'validating') return 'publishing';
+  if (s === 'failed') return 'failed';
+  if (s === 'unknown') return 'unknown';
+  return 'pending';
+}
+
+// Estado da notice de UM alvo (grupo ou contato). Base: outcome
+// persistido em op.notices + receipts agregados por noticeId.
+function noticeStateFor(notice, op, isGroup) {
+  if (!isGroup && !notice) return null;
+  const stage = String(op.stage || '');
+  if (!notice) {
+    // Sem outcome ainda: publishing/sending conforme a etapa da op.
+    if (stage === 'status_sending' || stage === 'preparing') return 'pending';
+    if (stage === 'status_published' || stage === 'notices_sending' || stage === 'notices_partially_sent' || stage === 'notices_sent' || stage === 'completed' || stage === 'notices_failed') return 'pending';
+    return 'pending';
+  }
+  if (notice.ok) {
+    const snap = notice.noticeId && op.receiptStatus && op.receiptStatus.notices
+      ? op.receiptStatus.notices[String(notice.noticeId)] : null;
+    const delivered = snap ? (snap.delivered || 0) + (snap.read || 0) : 0;
+    const read = snap ? (snap.read || 0) : 0;
+    if (read > 0) return 'delivered'; // leitura implica entrega; detalhe em receipts
+    if (delivered > 0) return 'delivered';
+    return 'acknowledged'; // servidor confirmou a notice; entrega ainda não vista
+  }
+  if (notice.uncertain) return 'unknown';
+  return 'failed';
+}
+
+function groupNameFor(op, jid) {
+  const names = op.groupNames && typeof op.groupNames === 'object' ? op.groupNames : null;
+  if (names && names[jid]) return names[jid];
+  const rep = Array.isArray(op.groupReport) ? op.groupReport.find(g => g && g.jid === jid) : null;
+  if (rep && rep.name && rep.name !== jid) return rep.name;
+  const cached = (this && this.groupsCache) || null;
+  return jid;
+}
+
+// Registro de auditoria de UMA menção de grupo dentro da publicação.
+function buildGroupMention(op, jid) {
+  const notice = (Array.isArray(op.notices) ? op.notices : []).find(n => n && String(n.target) === String(jid)) || null;
+  const snap = notice && notice.noticeId && op.receiptStatus && op.receiptStatus.notices
+    ? op.receiptStatus.notices[String(notice.noticeId)] : null;
+  return {
+    kind: 'group',
+    groupJid: jid,
+    groupName: groupNameFor(op, jid),
+    operationId: op.opId,
+    accountId: op.accountId,
+    statusId: op.statusId || null,
+    noticeId: notice ? (notice.noticeId || null) : null,
+    attemptedAt: notice && notice.at ? notice.at : (op.publishedAt || op.createdAt || null),
+    transmitResult: notice ? (notice.ok ? 'acknowledged' : (notice.uncertain ? 'uncertain' : 'failed')) : 'pending',
+    state: noticeStateFor(notice, op, true),
+    ack: !!(notice && notice.ok),
+    receipts: snap ? { delivered: snap.delivered || 0, read: snap.read || 0 } : { delivered: 0, read: 0 },
+    error: notice && notice.error ? notice.error : null,
+    resolution: (() => {
+      const rep = Array.isArray(op.groupReport) ? op.groupReport.find(g => g && g.jid === jid) : null;
+      return rep ? { status: rep.status, participants: rep.participants ?? null, resolved: rep.resolved ?? null, code: rep.code || null } : null;
+    })()
+  };
+}
+
+function buildContactMention(op, jid) {
+  const notice = (Array.isArray(op.notices) ? op.notices : []).find(n => n && String(n.target) === String(jid)) || null;
+  const snap = notice && notice.noticeId && op.receiptStatus && op.receiptStatus.notices
+    ? op.receiptStatus.notices[String(notice.noticeId)] : null;
+  return {
+    kind: 'contact',
+    target: jid,
+    operationId: op.opId,
+    accountId: op.accountId,
+    statusId: op.statusId || null,
+    noticeId: notice ? (notice.noticeId || null) : null,
+    attemptedAt: notice && notice.at ? notice.at : (op.publishedAt || op.createdAt || null),
+    transmitResult: notice ? (notice.ok ? 'acknowledged' : (notice.uncertain ? 'uncertain' : 'failed')) : 'pending',
+    state: noticeStateFor(notice, op, false),
+    ack: !!(notice && notice.ok),
+    receipts: snap ? { delivered: snap.delivered || 0, read: snap.read || 0 } : { delivered: 0, read: 0 },
+    error: notice && notice.error ? notice.error : null
+  };
+}
+
+// Registro completo de auditoria de uma operação de Story.
+function buildPublicationRecord(op, account) {
+  const o = op || {};
+  const mentions = Array.isArray(o.mentionJids) ? o.mentionJids.map(String) : [];
+  const groupJids = mentions.filter(j => /@g\.us$/.test(j));
+  const contactJids = mentions.filter(j => !/@g\.us$/.test(j));
+  const hasMentionField = Object.prototype.hasOwnProperty.call(o, 'mentionJids');
+  const publicationType = hasMentionField
+    ? (groupJids.length ? 'story_with_group_mentions'
+      : (contactJids.length ? 'story_with_contact_mentions' : 'story_only'))
+    : 'legacy_incomplete';
+  const dryRun = o.stage === 'dry_run' || String(o.opId || '').endsWith(':dryrun');
+  const canon = deriveStoryOpState(o);
+  const visual = VISUAL_STATES.has(o.visualConfirmation) ? o.visualConfirmation
+    : (canon.visual === 'not_applicable' ? 'not_applicable' : 'pending');
+  return {
+    operationId: o.opId || null,
+    accountId: o.accountId || null,
+    accountName: o.accountName || (account && account.name) || o.accountId || null,
+    accountRole: o.accountRole || (account ? (account.role || (account.principal ? 'principal' : null)) : null) || 'unclassified',
+    createdAt: o.createdAt || null,
+    publishedAt: o.publishedAt || null,
+    updatedAt: o.updatedAt || null,
+    statusId: o.statusId || null,
+    publicationType: dryRun ? 'dry_run' : publicationType,
+    legacyIncomplete: publicationType === 'legacy_incomplete',
+    dryRun,
+    media: o.imagePath ? { path: o.imagePath, kind: /\.(mp4|mov|webm|3gp)$/i.test(o.imagePath) ? 'video' : 'image' } : null,
+    text: typeof o.text === 'string' ? o.text.slice(0, 500) : null,
+    groupMentions: groupJids.map(j => buildGroupMention(o, j)),
+    contactMentions: contactJids.map(j => buildContactMention(o, j)),
+    groupCount: groupJids.length,
+    contactCount: contactJids.length,
+    audienceCount: o.audienceCount || 0,
+    audienceStats: o.audienceStats || null,
+    privacyStatus: o.privacyStatus || null,
+    storyState: storyStateFor(o),
+    noticeState: canon.notice || null,
+    stage: o.stage || null,
+    visualConfirmation: visual,
+    visualAt: o.visualAt || null,
+    receipts: {
+      status: o.receiptStatus && o.receiptStatus.status ? o.receiptStatus.status : null,
+      notices: o.receiptStatus && o.receiptStatus.notices ? o.receiptStatus.notices : {}
+    },
+    notices: Array.isArray(o.notices) ? o.notices : [],
+    groupReport: Array.isArray(o.groupReport) ? o.groupReport : [],
+    groupErrors: Array.isArray(o.groupErrors) ? o.groupErrors : null,
+    error: o.error || null,
+    // O que NÃO é verificável automaticamente — sempre explícito.
+    autoVerifiable: {
+      storyPublished: !!o.statusId,
+      noticeAck: (o.notices || []).some(n => n && n.ok),
+      noticeDelivered: Object.values((o.receiptStatus && o.receiptStatus.notices) || {}).some(s => s && ((s.delivered || 0) + (s.read || 0)) > 0),
+      visualCard: false // protocolo não expõe renderização do cartão — só humano
+    }
+  };
+}
+
+function listStoryHistory({ context, accountId, limit = 100 } = {}) {
+  const ops = loadStoryOps();
+  let accounts = [];
+  try {
+    const { loadConfig } = require('./storage');
+    accounts = (loadConfig().accounts || []);
+  } catch (e) { /* config indisponível — roles ficam 'unclassified' */ }
+  const byId = new Map(accounts.map(a => [String(a.id), a]));
+  const ctx = context === 'vendas' ? 'vendas' : (context === 'lojas' ? 'lojas' : null);
+  return Object.values(ops)
+    .filter(o => o && typeof o === 'object')
+    .filter(o => !accountId || String(o.accountId) === String(accountId))
+    .filter(o => !ctx || !byId.has(String(o.accountId)) || (byId.get(String(o.accountId)).context || 'lojas') === ctx)
+    .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
+    .slice(0, limit)
+    .map(o => buildPublicationRecord(o, byId.get(String(o.accountId))));
+}
+
+function getStoryOpDetail(opId) {
+  const ops = loadStoryOps();
+  const op = ops[String(opId || '')];
+  if (!op) return null;
+  let account = null;
+  try {
+    const { loadConfig } = require('./storage');
+    account = (loadConfig().accounts || []).find(a => String(a.id) === String(op.accountId)) || null;
+  } catch (e) { /* best-effort */ }
+  return buildPublicationRecord(op, account);
+}
+
+// Confirmação visual MANUAL — único caminho que altera visualConfirmation.
+// value: 'confirmed' | 'rejected' | 'pending' (volta a pendente).
+function setStoryVisualConfirmation(opId, value) {
+  const v = String(value || '').toLowerCase();
+  if (!VISUAL_STATES.has(v) || v === 'not_applicable') {
+    return { success: false, error: "Valor inválido — use 'confirmed', 'rejected' ou 'pending'." };
+  }
+  const ops = loadStoryOps();
+  const op = ops[String(opId || '')];
+  if (!op) return { success: false, error: 'Operação não encontrada.' };
+  op.visualConfirmation = v;
+  op.visualAt = v === 'pending' ? null : Date.now();
+  op.visualBy = 'user';
+  ops[String(opId)] = op;
+  saveStoryOps(ops);
+  return { success: true, operationId: String(opId), visualConfirmation: v };
+}
+
+module.exports = {
+  listStoryHistory,
+  getStoryOpDetail,
+  setStoryVisualConfirmation,
+  buildPublicationRecord,
+  derivePublicationType: require('./storyBaileysV7Service').derivePublicationType,
+  storyStateFor,
+  noticeStateFor
+};

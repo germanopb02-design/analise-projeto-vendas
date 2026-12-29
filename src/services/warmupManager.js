@@ -13,6 +13,7 @@ const dayCadence = require('./dayCadence');
 const accountAge = require('./accountAge');
 const resumeStagger = require('./resumeStagger');
 const { buildTargetJids } = require('./waJid');
+const accountRoles = require('./accountRoles');
 const { simulateTyping } = require('./waPresence');
 
 function shuffleInPlace(items) {
@@ -190,7 +191,7 @@ class WarmupManager {
     const context = config.activeContext === 'vendas' ? 'vendas' : 'lojas';
     const selected = new Set(warmup.participants || []);
     return (config.accounts || []).filter(account =>
-      selected.has(account.id) && !account.principal && (account.context || 'lojas') === context);
+      selected.has(account.id) && accountRoles.canDivulgar(account) && (account.context || 'lojas') === context);
   }
 
   validateStart(config, warmup) {

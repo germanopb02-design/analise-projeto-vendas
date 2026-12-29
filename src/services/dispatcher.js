@@ -18,6 +18,7 @@ const storyCircuit = require('./storyCircuit');
 const storyErrorClass = require('./storyErrorClass');
 const storyDiagnostics = require('./storyDiagnostics');
 const forensic = require('./forensicLogger');
+const accountRoles = require('./accountRoles');
 
 // Mutex em memória para story-blocked.json: retry (IPC do usuário),
 // fallback do lote e arquivamento fazem read→modify→write atômico.
@@ -176,7 +177,7 @@ class Dispatcher {
     const salesTargets = isSalesStart
       ? (startTargets === 'stories'
           ? (configStart.accounts || [])
-              .filter(a => a.enabled && !a.principal && (a.context || 'lojas') === 'vendas')
+              .filter(a => a.enabled && accountRoles.canDivulgar(a) && (a.context || 'lojas') === 'vendas')
               .map(a => ({ jid: `account_${a.id}`, name: a.name }))
           : groupStore.list('vendas').filter(g => g.enabled !== false))
       : null;
@@ -206,33 +207,39 @@ class Dispatcher {
         };
       }
 
-      // Stories: exige ao menos um grupo selecionado para menção — sem Story solto.
+      // Stories: exige ao menos um alvo de menção nativa — grupo OU
+      // contato (statusMentionMessage). Sem nenhum dos dois não há
+      // menção a publicar; o teto de 5 é o total COMBINADO, igual ao
+      // protocolo (statusMentions/statusJidList) e ao serviço.
       if (startTargets === 'stories') {
-        const mentionSel = (configStart.settings || {}).storyMentionGroups;
-        const mentionCount = mentionSel === 'all'
+        const mentionSettingsStart = configStart.settings || {};
+        const mentionSel = mentionSettingsStart.storyMentionGroups;
+        const groupCount = mentionSel === 'all'
           ? groupStore.list('vendas').filter(g => g.enabled !== false).length
           : (Array.isArray(mentionSel) ? mentionSel.length : 0);
+        const contactCount = normalizeStoryMentionContacts(mentionSettingsStart.storyMentionContacts).length;
+        const mentionCount = groupCount + contactCount;
         if (!mentionCount) {
           return {
             success: false,
-            message: 'Selecione ao menos um grupo para mencionar no Story (card "Grupos mencionados no Story" na aba Spam) antes de disparar.'
+            message: 'Selecione ao menos um grupo ou contato para mencionar no Story (cards "Grupos mencionados" e "Contatos mencionados" na aba Spam) antes de disparar.'
           };
         }
         // Limite real do protocolo: statusMentions aceita no máximo 5
-        // grupos por Status (API oficial e whatsmeow maxStatusMentions=5).
-        // Acima disso o servidor rejeita — bloquear aqui evita publicar
-        // mencionando só parte dos grupos selecionados.
+        // alvos por Status (grupos + contatos — API oficial e whatsmeow
+        // maxStatusMentions=5). Acima disso o servidor rejeita — bloquear
+        // aqui evita publicar mencionando só parte dos alvos.
         if (mentionCount > 5) {
           return {
             success: false,
-            message: `Menção nativa de grupos limitada a 5 por Status — ${mentionCount} grupos selecionados. Reduza a seleção (ou desmarque "Todos") antes de disparar.`
+            message: `Menção nativa de Status limitada a 5 alvos por publicação (grupos + contatos) — ${mentionCount} selecionados. Reduza a seleção antes de disparar.`
           };
         }
       }
     }
 
     const ctx = (configStart.activeContext === 'vendas') ? 'vendas' : 'lojas';
-    const hasEnabledAccount = (configStart.accounts || []).some(acc => acc.enabled && !acc.principal && (acc.context || 'lojas') === ctx);
+    const hasEnabledAccount = (configStart.accounts || []).some(acc => acc.enabled && accountRoles.canDivulgar(acc) && (acc.context || 'lojas') === ctx);
     if (!hasEnabledAccount) {
       return { success: false, message: ctx === 'vendas' ? 'Adicione e ative ao menos uma conta de WhatsApp no contexto Vendas.' : 'Adicione e ative ao menos uma conta de WhatsApp.' };
     }
@@ -431,7 +438,7 @@ class Dispatcher {
     // Orçamento quantitativo: contas no teto de envios/hora ou /dia também
     // saem da rotação até a próxima janela — a carga nunca estoura o limite.
     let enabledAccounts = (config.accounts || []).filter(acc =>
-      acc.enabled && !acc.principal && (acc.context || 'lojas') === ctx
+      acc.enabled && accountRoles.canDivulgar(acc) && (acc.context || 'lojas') === ctx
       && !accountGuard.isBlocked(acc.id)
       && !(this._probeCooldownUntil.get(acc.id) > Date.now())
       && sendBudget.canSend(acc.id, settings).ok);
@@ -1387,7 +1394,7 @@ class Dispatcher {
     const onlyIds = Array.isArray(opts.onlyAccountIds) && opts.onlyAccountIds.length
       ? new Set(opts.onlyAccountIds.map(String))
       : null;
-    let accounts = (this.getConfig().accounts || []).filter(acc => acc.enabled && !acc.principal && (acc.context || 'lojas') === ctx);
+    let accounts = (this.getConfig().accounts || []).filter(acc => acc.enabled && accountRoles.canDivulgar(acc) && (acc.context || 'lojas') === ctx);
     if (onlyIds) accounts = accounts.filter(a => onlyIds.has(String(a.id)));
     const minChar = settings.minCharDelay || 50;
     const maxChar = settings.maxCharDelay || 150;
@@ -1766,7 +1773,7 @@ class Dispatcher {
     // também estiver apta a enviar.
     const ctx = (this.getConfig().activeContext === 'vendas') ? 'vendas' : 'lojas';
     const eligibleCfg = (this.getConfig().accounts || [])
-      .filter(a => a.enabled && !a.principal && (a.context || 'lojas') === ctx);
+      .filter(a => a.enabled && accountRoles.canDivulgar(a) && (a.context || 'lojas') === ctx);
     const jobs = [];
     const mentionSel = settings.storyMentionGroups;
     // Contatos mencionados no Story (statusMentionMessage nativa): JIDs
@@ -1998,6 +2005,7 @@ class Dispatcher {
           const count = await svc.publishStoryForGroup(accountId, {
             groupJids: job.groups.map(g => g.jid),
             groupName: job.groups.map(g => g.name || g.jid).join(', '),
+            groupNames: Object.fromEntries(job.groups.map(g => [g.jid, g.name || g.jid])),
             contactJids: job.contacts,
             imagePath,
             text,
@@ -2259,6 +2267,7 @@ class Dispatcher {
         const count = await svc.publishStoryForGroup(accountId, {
           groupJids: job.groups.map(g => g.jid),
           groupName: job.groups.map(g => g.name || g.jid).join(', '),
+          groupNames: Object.fromEntries(job.groups.map(g => [g.jid, g.name || g.jid])),
           contactJids: job.contacts || [],
           imagePath: (camp.photos || [])[0] || null,
           text: cleanMessageText(camp.text || ''),
@@ -3110,7 +3119,7 @@ class Dispatcher {
         // Efeito manada: ao sair do descanso TODAS as contas acordariam no
         // mesmo instante — escalona a retomada com desvio por conta.
         const staggerIds = (config.accounts || [])
-          .filter(acc => acc.enabled && !acc.principal)
+          .filter(acc => acc.enabled && accountRoles.canDivulgar(acc))
           .map(acc => acc.id);
         resumeStagger.armAll(staggerIds);
         this.log('Descanso encerrado — retomada escalonada entre as contas para evitar disparo sincronizado.', 'info');
@@ -3175,7 +3184,7 @@ class Dispatcher {
 
       if (!account) {
         const ctx = (config.activeContext === 'vendas') ? 'vendas' : 'lojas';
-        const eligible = (config.accounts || []).filter(acc => acc.enabled && !acc.principal && (acc.context || 'lojas') === ctx);
+        const eligible = (config.accounts || []).filter(acc => acc.enabled && accountRoles.canDivulgar(acc) && (acc.context || 'lojas') === ctx);
         if (eligible.length) {
           // Diagnóstico explícito: por que cada conta elegível está fora —
           // cooldown com hora de liberação, teto de envios ou ritmo de
@@ -3209,6 +3218,17 @@ class Dispatcher {
       }
 
       const simulation = !!settings.simulationMode;
+
+      // Última linha de defesa antes de qualquer transmissão: a conta
+      // veio de getNextActiveAccount (já filtrada), mas se uma regressão
+      // futuro a deixar passar, o envio é bloqueado aqui — sem fallback.
+      try {
+        accountRoles.assertCanDivulgar(account, 'dispatcher fila de envio');
+      } catch (roleErr) {
+        this.log(`[${account.name || account.id}] ${roleErr.message}`, 'error');
+        await sleep(15000);
+        continue;
+      }
 
       // Prioridade do usuário: ação direta dele na conta (entrar/puxar/
       // verificar grupos) faz a fila ceder a vez nos pontos de envio.

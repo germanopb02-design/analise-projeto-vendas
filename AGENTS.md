@@ -17,3 +17,10 @@
 ## Regras permanentes da pasta
 - Apenas UM `.exe` na raiz; nenhum `.lnk`; sem sobras de build.
 - Isolamento de `data`/`sessions`/`media` entre VENDAS e LOJAS não pode ser tocado.
+
+## Regra permanente de função da conta (fail-closed)
+- `config.accounts[].role`: `'principal'` | `'divulgacao'` | ausente. `src/services/accountRoles.js` é a régua única (`canDivulgar`/`assertCanDivulgar`/`assertAccountCanDivulgar` → erro `ACCOUNT_ROLE_FORBIDDEN`).
+- PRINCIPAL e contas SEM classificação nunca transmitem: dispatcher, filas, Stories (v6+v7 `publishStoryForGroup`), warmup, respostas/anexos/contato em conversa, join-group-links e automações de saída de grupo — todos filtram/bloqueiam por role.
+- `principal:true` legado continua valendo como principal. Desmarcar Principal NÃO promove a divulgação (volta a sem classificação).
+- Classificação UI: seletor `Função` no card da conta (`set-account-role` IPC). Novas contas nascem sem classificação = bloqueadas até classificar.
+- Testes: `tests/accountRoles.test.js` (12 cenários). Fixtures de teste precisam de `role:'divulgacao'` nas contas que transmitem.

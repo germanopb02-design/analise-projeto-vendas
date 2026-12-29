@@ -160,7 +160,7 @@ test('main.js: sync detecta colisão e excedente sai de verdade', () => {
   assert.match(main, /markThreadExited\(account\.id, tdigits, tjid/, 'todas as variantes @g.us/@lid marcadas como exited');
   assert.match(main, /leave-group-gone/, 'WA já fora do grupo conta como saída confirmada');
   assert.match(main, /conversationStore\.undeleteThread\(account\.id, udigits, ujid\)/, 'convite explícito limpa a marca de saída');
-  assert.match(main, /acc\.temporary \|\| acc\.principal\) continue/, 'temporária/principal fora da saída');
+  assert.match(main, /accountRoles\.canDivulgar\(acc\)\) continue/, 'temporária/principal/não classificada fora da saída');
 });
 
 test('main.js: trava de pré-join cruza JID canônico contra TODAS as contas', () => {

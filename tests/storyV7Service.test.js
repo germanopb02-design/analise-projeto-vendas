@@ -18,6 +18,10 @@ beforeEach(() => {
   for (const f of ['story-ops.json', 'story-privacy.json']) {
     try { fs.rmSync(path.join(process.env.WHATSAPP_MULTI_DATA_DIR, f), { force: true }); } catch (e) {}
   }
+  // Regra de função fail-closed: conta de teste classificada DIVULGAÇÃO.
+  fs.writeFileSync(path.join(process.env.WHATSAPP_MULTI_DATA_DIR, 'config.json'), JSON.stringify({
+    accounts: [{ id: 'acc_test', name: 'TEST', enabled: true, context: 'vendas', role: 'divulgacao' }]
+  }));
 });
 
 const svc = require('../src/services/storyBaileysV7Service');

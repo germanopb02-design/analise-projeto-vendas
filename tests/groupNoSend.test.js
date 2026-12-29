@@ -192,7 +192,7 @@ test('main varre grupos restritos ao conectar, sincronizar e puxar links', () =>
   assert.match(src, /await sweepNoSendGroupsForAccount\(account\)\.catch/);
   assert.match(src, /void sweepAllNoSendGroups\(\)/);
   // Segurança: Principal e conta temporária nunca saem de grupos.
-  assert.match(src, /account\.principal \|\| account\.temporary/);
+  assert.match(src, /accountRoles\.canDivulgar\(account\)/);
   // Verificação ao vivo antes de sair + limpeza + link no-send.
   assert.match(src, /checkGroupSendPermission\(instance\.page/);
   assert.match(src, /leaveGroupViaPage\(instance\.page/);

@@ -22,8 +22,8 @@ afterEach(() => {
 
 function fixture(overrides = {}) {
   const accounts = [
-    { id: 'a', name: 'Conta A', waName: 'Ana', phone: '5583111111111', context: 'lojas' },
-    { id: 'b', name: 'Conta B', waName: 'Beto', phone: '5583222222222', context: 'lojas' }
+    { id: 'a', name: 'Conta A', waName: 'Ana', phone: '5583111111111', context: 'lojas', role: 'divulgacao' },
+    { id: 'b', name: 'Conta B', waName: 'Beto', phone: '5583222222222', context: 'lojas', role: 'divulgacao' }
   ];
   const page = { isClosed: () => false };
   const instances = new Map(accounts.map(account => [account.id, { id: account.id, status: 'Conectado', page }]));
@@ -323,7 +323,7 @@ test('Pausar no meio da digitação aborta a espera e o turno não é enviado', 
 
 test('baralho de pares cobre todas as combinações entre 3+ contas sem deixar ninguém de fora', () => {
   const box = fixture();
-  box.config.accounts.push({ id: 'c', name: 'Conta C', waName: 'Caio', phone: '5583333333333', context: 'lojas' });
+  box.config.accounts.push({ id: 'c', name: 'Conta C', waName: 'Caio', phone: '5583333333333', context: 'lojas', role: 'divulgacao' });
   box.instances.set('c', { id: 'c', status: 'Conectado', page: { isClosed: () => false } });
   box.warmup.participants.push('c');
   const { manager } = box;
@@ -350,7 +350,7 @@ test('baralho de pares cobre todas as combinações entre 3+ contas sem deixar n
 
 test('mudança no conjunto de participantes remonta o baralho de pares', () => {
   const box = fixture();
-  box.config.accounts.push({ id: 'c', name: 'Conta C', waName: 'Caio', phone: '5583333333333', context: 'lojas' });
+  box.config.accounts.push({ id: 'c', name: 'Conta C', waName: 'Caio', phone: '5583333333333', context: 'lojas', role: 'divulgacao' });
   const { manager } = box;
   if (manager.conversation) manager.conversation.exchangesLeft = 0;
   manager.ensureConversation(box.config.accounts.slice(0, 2));
@@ -365,7 +365,7 @@ test('mudança no conjunto de participantes remonta o baralho de pares', () => {
 
 test('execução real distribui turnos entre todos os pares de 3 contas', async () => {
   const box = fixture({ warmup: { minTurnDelay: 1, maxTurnDelay: 1 } });
-  box.config.accounts.push({ id: 'c', name: 'Conta C', waName: 'Caio', phone: '5583333333333', context: 'lojas' });
+  box.config.accounts.push({ id: 'c', name: 'Conta C', waName: 'Caio', phone: '5583333333333', context: 'lojas', role: 'divulgacao' });
   box.instances.set('c', { id: 'c', status: 'Conectado', page: { isClosed: () => false } });
   box.warmup.participants.push('c');
   const { manager, sent, recorded } = box;

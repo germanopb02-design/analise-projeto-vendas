@@ -18,6 +18,8 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const accountRoles = require('./accountRoles');
+const { loadConfig } = require('./storage');
 
 // Mesmo isolamento de storage.js: WHATSAPP_MULTI_DATA_DIR redireciona
 // dados (testes não podem tocar o data/ real — ops/sessões ficam lá).
@@ -249,6 +251,36 @@ function buildStatusAudience(participantLists, selfJid, opts) {
   return out;
 }
 
+// Extrai o máximo de contexto de um erro de relay SEM vazar segredos:
+// o Boom do Baileys carrega o código numérico do ack do servidor em
+// output.statusCode (ex.: 479) — sem ele um NACK do status@broadcast
+// fica indiagnosticável ("Server rejected the message" não diz nada).
+function extractSendError(err, extra = {}) {
+  if (!err) return null;
+  const out = (err && err.output) || null;
+  let data = err && err.data;
+  if (data !== undefined && data !== null) {
+    try {
+      data = JSON.parse(JSON.stringify(data));
+      if (JSON.stringify(data).length > 800) data = JSON.stringify(data).slice(0, 800);
+    } catch (e) { data = String(data).slice(0, 200); }
+  }
+  return {
+    message: String(err.message || err).slice(0, 300),
+    code: err.code || null,
+    ackStatusCode: (out && typeof out.statusCode === 'number') ? out.statusCode
+      : (typeof err.statusCode === 'number' ? err.statusCode : null),
+    ackPayload: out && out.payload ? out.payload : null,
+    data: data === undefined ? null : data,
+    ...extra
+  };
+}
+
+function maskAccountId(id) {
+  const s = String(id || '');
+  return s.length > 8 ? `${s.slice(0, 4)}…${s.slice(-4)}` : s;
+}
+
 function loadPairingDeclined(accountId) {
   try {
     const raw = JSON.parse(fs.readFileSync(PAIRING_STATE_FILE, 'utf8'));
@@ -342,6 +374,17 @@ function saveStoryOps(ops) {
 //                    mentions_completed → notice_delivered →
 //                    notice_read | failed | not_applicable
 //   visual:          pending até confirmação humana — NUNCA presumida.
+// Tipo de publicação derivado dos dados EFETIVAMENTE transmitidos
+// (statusMentions = mentionJids resolvidos), não da seleção da UI.
+// null = registro antigo sem o campo → histórico marca incompleto.
+function derivePublicationType(op) {
+  if (!op || typeof op !== 'object' || !Object.prototype.hasOwnProperty.call(op, 'mentionJids')) return null;
+  const mentions = Array.isArray(op.mentionJids) ? op.mentionJids : [];
+  if (mentions.some(j => /@g\.us$/.test(String(j)))) return 'story_with_group_mentions';
+  if (mentions.length) return 'story_with_contact_mentions';
+  return 'story_only';
+}
+
 function deriveStoryOpState(op) {
   const o = op || {};
   const stage = String(o.stage || 'pending');
@@ -1247,6 +1290,14 @@ class StoryBaileysV7Service {
     return this._groupsInflight;
   }
 
+  // Nome de exibição do grupo para o histórico: cache de grupos da
+  // sessão → nome enviado pelo chamador (op.groupNames) → JID.
+  _groupDisplayName(jid) {
+    const cached = (this.groupsCache || []).find(g => g && g.jid === jid);
+    if (cached && cached.name) return cached.name;
+    return jid;
+  }
+
   async groupParticipants(groupJid) {
     const info = await this.groupParticipantsDetailed(groupJid);
     return info.ids;
@@ -1388,6 +1439,7 @@ class StoryBaileysV7Service {
 
   _opSave(op) {
     op.updatedAt = Date.now();
+    op.publicationType = derivePublicationType(op);
     const canon = deriveStoryOpState(op);
     op.state = canon.state;
     op.storyState = canon.story;
@@ -1405,6 +1457,36 @@ class StoryBaileysV7Service {
 
   // Retomada idempotente: o Status JÁ foi publicado (statusId gravado).
   // Reenvia SOMENTE as notices pendentes — jamais republica a imagem.
+  // Menções de USUÁRIO precisam do JID que o servidor espera: para
+  // contas migradas para LID, <mentioned_users> com PN
+  // (@s.whatsapp.net) é rejeitado (NACK 400 comprovado no Teste B —
+  // statusId null, sem notices). O Baileys resolve PN→LID na AUDIÊNCIA
+  // (statusJidList → fan-out), mas statusMentions vai literal para o
+  // stanza E é o alvo das notices — por isso a resolução acontece aqui,
+  // com o mesmo lidMapping do socket (cache local primeiro, usync como
+  // fallback; JID original preservado quando não há mapeamento).
+  // Grupos (@g.us) e LIDs já corretos passam intactos; duplicatas
+  // pós-resolução (PN+LID da mesma pessoa) são deduplicadas.
+  async _resolveStatusMentionJids(jids) {
+    const out = [];
+    const seen = new Set();
+    for (const raw of jids || []) {
+      let jid = String(raw || '');
+      if (/@s\.whatsapp\.net$/.test(jid) && this.sock && this.sock.signalRepository) {
+        const lidMapping = this.sock.signalRepository.lidMapping;
+        if (lidMapping && typeof lidMapping.getLIDForPN === 'function') {
+          try {
+            const lid = await lidMapping.getLIDForPN(jid, { useUSync: false })
+              || await lidMapping.getLIDForPN(jid);
+            if (lid) jid = String(lid);
+          } catch (e) { /* sem mapeamento — mantém o JID original */ }
+        }
+      }
+      if (!seen.has(jid)) { seen.add(jid); out.push(jid); }
+    }
+    return out;
+  }
+
   async _resumeStoryNotices(op, mentionJids) {
     if (!this.sock || this.status !== 'Conectado') {
       throw new Error('Módulo de Stories v7 não conectado — operação de menção pendente não pode ser retomada agora.');
@@ -1497,6 +1579,10 @@ class StoryBaileysV7Service {
   // operationId (seed do dispatcher) + conteúdo = operação idempotente:
   // retentativa NUNCA republica um Status já aceito pelo servidor.
   async publishStoryForGroup(params = {}) {
+    // Regra permanente: somente contas classificadas DIVULGAÇÃO publicam
+    // Stories. Fail-closed — conta principal/sem classificação é bloqueada
+    // aqui, antes de qualquer transmissão, sem fallback.
+    accountRoles.assertAccountCanDivulgar(this.accountId, 'publishStoryForGroup (Stories v7)', () => loadConfig());
     const { groupJid, groupJids, groupName, imagePath, text, diagMode, statusSetting, operationId, contactJids: rawContactJids } = params || {};
     if (!this.sock || this.status !== 'Conectado') {
       // Códigos granulares: socket ausente ≠ sessão não autenticada —
@@ -1513,6 +1599,7 @@ class StoryBaileysV7Service {
     this.publishRunning = true;
     // Declarados fora do try para o catch registrar a operação certa.
     let opId = null;
+    let mentionJids = [];
     try {
       const jids = [...new Set((Array.isArray(groupJids) ? groupJids : (groupJid ? [groupJid] : []))
         .map(j => String(j || '')).filter(j => /@g\.us$/.test(j)))];
@@ -1536,11 +1623,21 @@ class StoryBaileysV7Service {
       )];
       // statusMentions aceita no máximo MAX_STATUS_MENTIONS alvos no
       // total (grupos + contatos) — o servidor rejeita acima disso.
-      const mentionJids = [...groupMentions, ...contactJids];
+      mentionJids = [...groupMentions, ...contactJids];
       if (mentionJids.length > MAX_STATUS_MENTIONS) {
         const err = new Error(`Menção nativa limitada a ${MAX_STATUS_MENTIONS} alvos por Status (grupos + contatos) — ${mentionJids.length} selecionados. Reduza a seleção.`);
         err.code = 'TOO_MANY_STATUS_MENTIONS';
         throw err;
+      }
+      // Resolve PN→LID dos alvos de menção ANTES de qualquer uso
+      // (retomada de notices, payload, envio): o servidor rejeita
+      // <mentioned_users> com PN de usuário migrado para LID.
+      if (mentionJids.some(j => /@s\.whatsapp\.net$/.test(j))) {
+        const resolved = await this._resolveStatusMentionJids(mentionJids);
+        if (resolved.length !== mentionJids.length || resolved.some((j, i) => j !== mentionJids[i])) {
+          this.log(`Menções de contato resolvidas PN→LID: [${mentionJids.join(', ')}] → [${resolved.join(', ')}].`);
+        }
+        mentionJids = resolved;
       }
 
       const mediaFp = storyMediaFingerprint(imagePath);
@@ -1593,8 +1690,11 @@ class StoryBaileysV7Service {
 
       const op = {
         opId, accountId: this.accountId, stage: 'preparing',
+        accountName: this.accountName || this.accountId,
+        accountRole: accountRoles.roleForAccountId(this.accountId, loadConfig()) || 'unclassified',
         groupJids: jids, mentionJids, contactJids, imagePath: imagePath || null,
-        statusId: null, statusKey: null, notices: [],
+        groupNames: params.groupNames && typeof params.groupNames === 'object' ? { ...params.groupNames } : null,
+        statusId: null, statusKey: null, publishedAt: null, notices: [],
         audienceCount: 0, createdAt: Date.now(), updatedAt: Date.now()
       };
       this._opSave(op);
@@ -1634,7 +1734,7 @@ class StoryBaileysV7Service {
           participantLists.push(info.ids);
           groupsOk++;
           groupReport.push({
-            jid: gj, status: 'ok',
+            jid: gj, name: this._groupDisplayName(gj), status: 'ok',
             participants: info.detail.length, resolved: info.ids.length
           });
         } catch (err) {
@@ -1649,7 +1749,7 @@ class StoryBaileysV7Service {
           };
           groupErrors.push(gerr);
           groupReport.push({
-            jid: gj, status: 'error', code: gerr.code,
+            jid: gj, name: this._groupDisplayName(gj), status: 'error', code: gerr.code,
             message: gerr.message, retryable: gerr.retryable
           });
           this.log(`Falha ao resolver participantes de ${gj} [${gerr.code}]: ${gerr.message}${gerr.retryable ? ' (recuperável — já retentado)' : ' (erro permanente de permissão/acesso)'}`, 'warn');
@@ -1804,6 +1904,7 @@ class StoryBaileysV7Service {
       opts.onStatusPublished = async (key) => {
         op.stage = 'status_published';
         op.statusId = (key && key.id) || null;
+        op.publishedAt = op.publishedAt || Date.now();
         op.statusKey = key ? {
           remoteJid: key.remoteJid, fromMe: !!key.fromMe, id: key.id,
           participant: key.participant || null
@@ -1897,6 +1998,7 @@ class StoryBaileysV7Service {
       this._indexDeliveryForOp(opId, statusId, ...noticeResults.map(o => o && o.noticeId));
       op.stage = 'completed';
       op.statusId = statusId || null;
+      op.publishedAt = op.publishedAt || Date.now();
       // ACKs de envio/notice recebidos — a RENDERIZAÇÃO do cartão de
       // menção no WhatsApp do destinatário nunca é presumida: fica
       // 'pending' até confirmação visual humana.
@@ -1960,12 +2062,21 @@ class StoryBaileysV7Service {
         // Recusa definitiva do servidor = 'failed' (retry é seguro).
         // Falhas em 'preparing' nunca chegaram ao relay → 'failed'.
         let persistedReport = null;
+        const serverError = extractSendError(err, {
+          stage: 'relay',
+          accountIdMasked: maskAccountId(this.accountId),
+          opId: opId || null,
+          mentionJidDomains: Array.isArray(mentionJids)
+            ? [...new Set(mentionJids.map(j => String(j).split('@')[1] || '?'))]
+            : []
+        });
         if (opId) {
           const opErr = this._opLoad(opId);
           if (opErr) persistedReport = opErr.groupReport || null;
           if (opErr && (opErr.stage === 'status_sending' || opErr.stage === 'preparing')) {
             opErr.stage = (opErr.stage === 'status_sending' && kind === 'timeout') ? 'status_uncertain' : 'failed';
             opErr.error = String((err && err.message) || err).slice(0, 300);
+            opErr.serverError = serverError;
             this._opSave(opErr);
           }
         }
@@ -1973,6 +2084,7 @@ class StoryBaileysV7Service {
           engine: ENGINE, state: kind, stage: 'relay',
           groupsRequested: Array.isArray(groupJids) ? groupJids.length : 1,
           errorCode: err.code || err.groupErrorCode || null,
+          serverError,
           groupErrors: Array.isArray(err.groupErrors) ? err.groupErrors : null,
           groupReport: persistedReport || err.groupReport || null,
           error: String((err && err.message) || err).slice(0, 300),
@@ -2004,10 +2116,12 @@ class StoryBaileysV7Manager {
     }
   }
 
-  // Mesma regra do v6: apenas contas de divulgação (Vendas, não
-  // Principal, não temporárias) podem ter sessão de Stories.
+  // Mesma regra do v6: apenas contas classificadas como DIVULGAÇÃO
+  // (role:'divulgacao' no config) podem ter sessão de Stories.
+  // Fail-closed: principal, temporária, contexto errado ou conta sem
+  // classificação ficam de fora.
   isEligibleCfg(acc) {
-    return !!(acc && acc.id && !acc.principal && !acc.temporary && (acc.context || 'vendas') === 'vendas');
+    return !!(acc && acc.id && !acc.temporary && (acc.context || 'vendas') === 'vendas' && accountRoles.canDivulgar(acc));
   }
 
   eligibleAccounts() {
@@ -2217,6 +2331,9 @@ module.exports = {
   buildStatusAudience,
   storyOpsForAccount,
   deriveStoryOpState,
+  derivePublicationType,
+  loadStoryOps,
+  saveStoryOps,
   storyMediaFingerprint,
   _resetInstanceForTests
 };

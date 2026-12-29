@@ -37,7 +37,7 @@ test('Spam ignora janela legada e processa a fila a qualquer horário', async ()
   }];
   const config = {
     activeContext: 'lojas',
-    accounts: [{ id: 'acc_24h', name: 'Conta 24h', enabled: true, context: 'lojas' }],
+    accounts: [{ id: 'acc_24h', name: 'Conta 24h', enabled: true, context: 'lojas', role: 'divulgacao' }],
     savedMessages: 'Teste 24h',
     settings: {
       ...excludedLegacyWindow(),
@@ -79,7 +79,7 @@ test('Vendas emite início, progresso e conclusão sem depender da fila persisti
   const group = { jid: '120363414713628604@g.us', name: 'Teste', enabled: true };
   const config = {
     activeContext: 'vendas',
-    accounts: [{ id: 'acc_vendas', name: 'Conta Vendas', enabled: true, context: 'vendas' }],
+    accounts: [{ id: 'acc_vendas', name: 'Conta Vendas', enabled: true, context: 'vendas', role: 'divulgacao' }],
     contexts: { vendas: { salesItems: [{ id: 'item_teste', text: 'Teste 24h', category: 'grupo', photos: [] }] } },
     settings: {
       ...excludedLegacyWindow(), campaignTargets: 'groups', salesMsgPick: { grupo: 'all' },
@@ -196,7 +196,7 @@ test('quantidade e uso por hora/dia não impedem início nem reduzem o lote', ()
   const queue = Array.from({ length: 3 }, (_, index) => ({ id: `q${index}`, status: 'Pendente', phone: `55830000000${index}` }));
   const config = {
     activeContext: 'lojas',
-    accounts: [{ id: 'a', enabled: true, context: 'lojas', name: 'Conta A' }],
+    accounts: [{ id: 'a', enabled: true, context: 'lojas', role: 'divulgacao', name: 'Conta A' }],
     settings: {
       spamMaxNumbers: 1, maxMessagesPerHour: 1, maxMessagesPerDay: 1,
       simulationMode: true, minContactDelay: 1, maxContactDelay: 1,
@@ -231,7 +231,7 @@ test('primeiro envio é imediato, pausas antigas são ignoradas e o último item
   }));
   const config = {
     activeContext: 'lojas',
-    accounts: [{ id: 'acc_immediate', name: 'Conta teste', enabled: true, context: 'lojas' }],
+    accounts: [{ id: 'acc_immediate', name: 'Conta teste', enabled: true, context: 'lojas', role: 'divulgacao' }],
     settings: {
       simulationMode: true, minContactDelay: 1, maxContactDelay: 1, switchAccountDelay: 0,
       maxMessagesPerHour: 1, maxMessagesPerDay: 1, spamMaxNumbers: 1,
@@ -280,7 +280,7 @@ test('Spam de Lojas resolve e cria o chat pelo Store antes de digitar', async ()
   const queue = [{ id: 'msg_store_lojas', phone: '558396616637', status: 'Pendente', customMessage: 'Oi' }];
   const config = {
     activeContext: 'lojas',
-    accounts: [{ id: 'acc_store_lojas', name: 'Loja Business', enabled: true, context: 'lojas' }],
+    accounts: [{ id: 'acc_store_lojas', name: 'Loja Business', enabled: true, context: 'lojas', role: 'divulgacao' }],
     savedMessages: 'Oi',
     settings: {
       simulationMode: false, minCharDelay: 0, maxCharDelay: 0,
@@ -343,10 +343,10 @@ test('countdown publica tempo restante e conclusão estimada a cada segundo', as
 
 test('rotação de Lojas alterna somente contas conectadas quando disponíveis', () => {
   const accounts = [
-    { id: 'loja_a', name: 'Loja A', enabled: true, context: 'lojas' },
-    { id: 'loja_off', name: 'Loja offline', enabled: true, context: 'lojas' },
-    { id: 'loja_b', name: 'Loja B', enabled: true, context: 'lojas' },
-    { id: 'vendas', name: 'Vendas', enabled: true, context: 'vendas' }
+    { id: 'loja_a', name: 'Loja A', enabled: true, context: 'lojas', role: 'divulgacao' },
+    { id: 'loja_off', name: 'Loja offline', enabled: true, context: 'lojas', role: 'divulgacao' },
+    { id: 'loja_b', name: 'Loja B', enabled: true, context: 'lojas', role: 'divulgacao' },
+    { id: 'vendas', name: 'Vendas', enabled: true, context: 'vendas', role: 'divulgacao' }
   ];
   const instances = new Map([
     ['loja_a', { status: 'Conectado', page: { isClosed: () => false } }],
@@ -365,7 +365,7 @@ test('rotação de Lojas alterna somente contas conectadas quando disponíveis',
 });
 
 test('conta ocupada não deixa item de Lojas preso como Digitando', async () => {
-  const account = { id: 'acc_busy', name: 'Conta ocupada', enabled: true, context: 'lojas' };
+  const account = { id: 'acc_busy', name: 'Conta ocupada', enabled: true, context: 'lojas', role: 'divulgacao' };
   const queue = [{ id: 'busy_item', phone: '5583000000000', status: 'Pendente', customMessage: 'Teste' }];
   const config = { activeContext: 'lojas', accounts: [account], settings: { simulationMode: false } };
   const instance = { status: 'Conectado', page: { isClosed: () => false } };
@@ -390,7 +390,7 @@ test('conta ocupada não deixa item de Lojas preso como Digitando', async () => 
 
 test('quarentena delega ao circuit breaker: cooldown com retomada, conta segue habilitada', () => {
   accountGuard._resetForTests(path.join(tempDir, `guard-q${Math.random()}.json`));
-  const account = { id: 'acc_quar', name: 'Conta Q', enabled: true, context: 'lojas' };
+  const account = { id: 'acc_quar', name: 'Conta Q', enabled: true, context: 'lojas', role: 'divulgacao' };
   const config = { activeContext: 'lojas', accounts: [account], settings: {} };
   const logs = [];
   const dispatcher = new Dispatcher(null, () => [], () => {}, () => config, entry => logs.push(entry));
@@ -407,8 +407,8 @@ test('progresso da fila expõe contas em retomada escalonada', () => {
   const config = {
     activeContext: 'lojas',
     accounts: [
-      { id: 'acc_free', name: 'Livre', enabled: true, context: 'lojas' },
-      { id: 'acc_stag', name: 'Escalonada', enabled: true, context: 'lojas' }
+      { id: 'acc_free', name: 'Livre', enabled: true, context: 'lojas', role: 'divulgacao' },
+      { id: 'acc_stag', name: 'Escalonada', enabled: true, context: 'lojas', role: 'divulgacao' }
     ],
     settings: { simulationMode: true }
   };
@@ -445,7 +445,7 @@ function storySimFixture(overrides = {}) {
   };
   const config = {
     activeContext: 'vendas',
-    accounts: [{ id: 'acc_story1', name: 'Story 1', enabled: true, context: 'vendas' }],
+    accounts: [{ id: 'acc_story1', name: 'Story 1', enabled: true, context: 'vendas', role: 'divulgacao' }],
     contexts: { vendas: { salesItems: [{ id: 'it_story', category: 'story', text: 'Oi', photos: [] }] } },
     settings: {
       simulationMode: true, campaignTargets: 'stories', storyMentionGroups: ['g1@g.us'],

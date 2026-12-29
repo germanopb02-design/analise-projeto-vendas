@@ -75,7 +75,7 @@ test('armAll escalona contas diferentes em deadlines distintos', () => {
 
 test('seleção da fila prefere conta fora da janela de stagger', () => {
   const Dispatcher = require('../src/services/dispatcher');
-  const mk = id => ({ id, name: `Conta ${id}`, enabled: true, context: 'lojas' });
+  const mk = id => ({ id, name: `Conta ${id}`, enabled: true, context: 'lojas', role: 'divulgacao' });
   const config = {
     activeContext: 'lojas',
     settings: { simulationMode: true },
