@@ -1992,6 +1992,10 @@ class StoryBaileysV7Service {
           // resultado gravado sem tocar no socket.
           this.lastStoryResult = {
             engine: ENGINE, state: 'completed', stage: 'done', resumed: true,
+            // Retorno 100% idempotente: nenhum socket foi tocado —
+            // distingue de _resumeStoryNotices (que reenvia notices
+            // reais e também marca resumed:true).
+            noSend: true,
             operationId: opId, statusId: prior.statusId,
             mentionsValid: mentionJids.length, audience: prior.audienceCount || 0,
             notices: prior.notices, at: Date.now()

@@ -97,6 +97,10 @@ class Dispatcher {
     // simulação nunca pode inflar "publicado" (auditoria: resumo
     // "2/2 com sucesso" saía de itens que só resolveram payload).
     this.runSimCount = 0;
+    // Retomadas idempotentes — a operação já estava 'completed' e o
+    // serviço devolveu o resultado gravado SEM chamar sendMessage.
+    // Contador próprio: retomada não é envio novo nem falha.
+    this.runResumedCount = 0;
     this.waitingAccounts = new Set();
     this.accountFailures = new Map();
     this._staggeredAccounts = [];
@@ -329,6 +333,9 @@ class Dispatcher {
       simulationMode: !!((this.getConfig().settings || {}).simulationMode),
       // Contador separado: resoluções dry-run NUNCA entram em 'sent'.
       simulated: this.runSimCount || 0,
+      // Retomadas idempotentes (op já 'completed'): não são envios
+      // novos — a UI pode distinguir "publicado agora" de "já existia".
+      resumed: this.runResumedCount || 0,
       // Só expõe a nota enquanto a espera que a originou ainda está ativa —
       // depois do disparo o valor expira sozinho pelo timestamp.
       paceNote: (this.isRunning && this._paceNoteUntil > Date.now()) ? this._paceNote : ''
@@ -1860,6 +1867,7 @@ class Dispatcher {
     this.runProcessedCount = 0;
     this.runFailedCount = 0;
     this.runSimCount = 0;
+    this.runResumedCount = 0;
     // Contas cujo relay de status@broadcast foi recusado com bad-request
     // — cruzado com as contas sem opção de Status no WhatsApp Web para o
     // fallback/bloqueio explícito (maybeStoryBlockedFallback).
@@ -2027,6 +2035,15 @@ class Dispatcher {
           const acctStatusSim = (svc.getStatus && svc.getStatus(accountId)) || {};
           const lastResSim = acctStatusSim.lastStoryResult || svc.lastStoryResult || {};
           const wasSimulated = simulate && lastResSim.state === 'dry_run';
+          // Retomada idempotente PURA: a operação já estava 'completed'
+          // — o serviço devolveu o resultado gravado SEM chamar
+          // sendMessage (resumed:true + noSend:true). Não é publicação
+          // nova: contador e log próprios, e não consome orçamento.
+          // O resume de notices (_resumeStoryNotices) também marca
+          // resumed:true mas ENVIA notices reais — noSend ausente, então
+          // continua contando como envio de notices.
+          const wasResumed = !wasSimulated && lastResSim
+            && lastResSim.resumed === true && lastResSim.noSend === true;
           if (!wasSimulated) {
             // Meio-aberto que funcionou: a menção voltou — fecha o circuito.
             if (circuit[circId] && circuit[circId].broadcast) {
@@ -2035,17 +2052,22 @@ class Dispatcher {
             }
             // Sucesso real limpa o último erro técnico do canal.
             storyCircuit.clearChannelError(circuit, circId, 'broadcast');
-            sendBudget.recordSend(cfgId);
+            if (!wasResumed) sendBudget.recordSend(cfgId);
           }
           // Estados distintos: dry_run NUNCA conta como publicação —
           // vai para runSimCount; runSentCount é só Story real entregue
-          // ao status@broadcast com ACK das notices.
-          if (wasSimulated) this.runSimCount++; else this.runSentCount++;
+          // ao status@broadcast com ACK das notices. Retomada idempotente
+          // vai para runResumedCount — não é envio novo.
+          if (wasSimulated) this.runSimCount++;
+          else if (wasResumed) this.runResumedCount++;
+          else this.runSentCount++;
           this.runProcessedCount++;
           this.emitState();
           if (wasSimulated) {
             const audSim = lastResSim.audience != null ? lastResSim.audience : count;
             this.log(`[SIMULAÇÃO] Story ${ci + 1}/${campaigns.length} (${label}) SERIA publicado por [${accountName}] mencionando ${job.groups.length} grupo(s) — dry-run ok: audiência ${audSim}, statusSetting ${lastResSim.payload && lastResSim.payload.statusSetting || '?'} — NENHUMA publicação real, sendMessage não chamado.`, 'success');
+          } else if (wasResumed) {
+            this.log(`Story ${ci + 1}/${campaigns.length} (${label}) JÁ publicado anteriormente por [${accountName}] — retomada idempotente, nenhum envio nesta execução.`, 'info');
           } else {
             this.log(`Story ${ci + 1}/${campaigns.length} (${label}) publicado por [${accountName}] mencionando ${job.groups.length} grupo(s) — ${count} participante(s) no statusJidList.`, 'success');
           }

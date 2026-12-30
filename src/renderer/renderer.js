@@ -4318,6 +4318,8 @@ function loadSettings(settings) {
   campaignTargets = ['groups', 'stories'].includes(settings.campaignTargets) ? settings.campaignTargets : 'groups';
   salesMsgPick = salesMsgPickNormalize(settings.salesMsgPick);
   salesMsgFilter = 'auto';
+  const prevStoryGroups = storyMentionGroups;
+  const prevStoryContacts = storyMentionContacts;
   storyMentionGroups = normalizeStoryMentionGroups(settings.storyMentionGroups);
   storyMentionContacts = normalizeStoryMentionContacts(settings.storyMentionContacts);
   if (storyMentionContactsInput) storyMentionContactsInput.value = storyMentionContacts.join('\n');
@@ -4325,6 +4327,15 @@ function loadSettings(settings) {
     storyMentionContactsMeta.textContent = storyMentionContacts.length
       ? `${storyMentionContacts.length} contato(s) configurado(s).`
       : '';
+  }
+  // Seleção alterada por fora da UI (IPC, outro contexto, restore):
+  // sem re-render o picker continua mostrando a escolha antiga e o
+  // próximo persistSettings reverte o config silenciosamente.
+  const storySelChanged =
+    JSON.stringify(storyMentionGroups) !== JSON.stringify(prevStoryGroups) ||
+    JSON.stringify(storyMentionContacts) !== JSON.stringify(prevStoryContacts);
+  if (storySelChanged && typeof renderStoryGroupsPicker === 'function') {
+    renderStoryGroupsPicker();
   }
   updateSalesTargetsUI();
   applySpamContextUI();

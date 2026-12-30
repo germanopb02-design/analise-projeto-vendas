@@ -156,7 +156,7 @@ test('pausar, retomar e parar publicam o estado usado pelos botões', () => {
   assert.deepEqual(states.at(-1), {
     isRunning: false, isPaused: false, sent: 1, total: 3,
     startedAt: 0, nextDispatchAt: 0, estimatedCompletionAt: 0, staggeredAccounts: [], paceNote: '',
-    simulationMode: false, simulated: 0
+    simulationMode: false, simulated: 0, resumed: 0
   });
 });
 
@@ -438,7 +438,7 @@ function storySimFixture(overrides = {}) {
       perAccount[accountId] = {
         lastStoryResult: params.dryRun === true
           ? { state: 'dry_run', audience: 12, payload: { statusSetting: 'contacts' } }
-          : { state: 'published', audience: 12 }
+          : (overrides.lastStoryResult || { state: 'published', audience: 12 })
       };
       return 12;
     }
@@ -498,6 +498,46 @@ test('Stories em producao chama publishStoryForGroup sem dryRun', async () => {
     assert.equal(calls.length, 1);
     assert.notEqual(calls[0].params.dryRun, true, 'producao nao pode ligar dryRun');
     assert.ok(logs.some(e => /publicado por \[Story 1\] mencionando/.test(e.message)));
+  } finally {
+    dispatcher.isRunning = false;
+  }
+});
+
+test('Stories retomada idempotente pura nao conta como publicacao', async () => {
+  // Op já 'completed': o serviço devolve o resultado gravado com
+  // resumed:true + noSend:true — nenhum sendMessage aconteceu.
+  const { calls, logs, dispatcher } = storySimFixture({
+    settings: { simulationMode: false },
+    lastStoryResult: { state: 'completed', resumed: true, noSend: true, audience: 12 }
+  });
+  dispatcher.isRunning = true;
+  try {
+    await dispatcher.publishStoriesViaBaileys(dispatcher.getConfig().settings);
+    assert.equal(calls.length, 1);
+    assert.equal(dispatcher.runSentCount, 0, 'retomada idempotente não é envio novo');
+    assert.equal(dispatcher.runResumedCount, 1, 'retomada conta no contador próprio');
+    assert.equal(dispatcher.runProcessedCount, 1);
+    assert.ok(logs.some(e => /retomada idempotente/.test(e.message) && /nenhum envio/.test(e.message)),
+      'log deve declarar retomada idempotente sem envio');
+    assert.equal(logs.some(e => /publicado por \[Story 1\] mencionando/.test(e.message)), false,
+      'log de publicação nova não pode aparecer em retomada idempotente');
+  } finally {
+    dispatcher.isRunning = false;
+  }
+});
+
+test('Stories resume de notices (resumed sem noSend) conta como envio', async () => {
+  // _resumeStoryNotices reenvia notices REAIS — resumed:true mas
+  // noSend ausente: deve contar como envio, não como retomada pura.
+  const { calls, logs, dispatcher } = storySimFixture({
+    settings: { simulationMode: false },
+    lastStoryResult: { state: 'completed', stage: 'done', resumed: true, audience: 12 }
+  });
+  dispatcher.isRunning = true;
+  try {
+    await dispatcher.publishStoriesViaBaileys(dispatcher.getConfig().settings);
+    assert.equal(dispatcher.runSentCount, 1, 'resume de notices enviou de verdade — conta como enviado');
+    assert.equal(dispatcher.runResumedCount, 0);
   } finally {
     dispatcher.isRunning = false;
   }
