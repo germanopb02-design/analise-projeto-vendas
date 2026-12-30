@@ -10286,7 +10286,7 @@ const STORY_STATE_LABEL = {
 };
 const NOTICE_STATE_LABEL = {
   pending: 'Pendente', sending: 'Enviando', sent: 'Enviada',
-  acknowledged: 'ACK do servidor', delivered: 'Entregue',
+  acknowledged: 'ACK do servidor', delivered: 'Entregue', read: 'Lida',
   partially_delivered: 'Entrega parcial', failed: 'Falhou', unknown: 'Desconhecido',
   not_applicable: 'Não se aplica'
 };
@@ -10297,7 +10297,7 @@ const VISUAL_LABEL = {
 const NOTICE_BADGE_CLASS = {
   pending: 'status-badge-neutral', sending: 'status-badge-neutral',
   sent: 'status-badge-neutral', acknowledged: 'status-badge-info',
-  delivered: 'status-badge-success', partially_delivered: 'status-badge-warn',
+  delivered: 'status-badge-success', read: 'status-badge-success', partially_delivered: 'status-badge-warn',
   failed: 'status-badge-danger', unknown: 'status-badge-warn',
   not_applicable: 'status-badge-neutral'
 };
@@ -10314,11 +10314,32 @@ function storyNoticesSummary(pub) {
   const total = (pub.groupMentions || []).length + (pub.contactMentions || []).length;
   if (!total) return '—';
   const ok = [...(pub.groupMentions || []), ...(pub.contactMentions || [])].filter(m => m.ack).length;
-  const del = [...(pub.groupMentions || []), ...(pub.contactMentions || [])].filter(m => m.state === 'delivered').length;
+  // 'read' é subconjunto de entregue para fins de contagem — o estado
+  // individual 'read' já implica entrega; o sumário agrega ambos.
+  const del = [...(pub.groupMentions || []), ...(pub.contactMentions || [])].filter(m => m.state === 'delivered' || m.state === 'read').length;
   const fail = [...(pub.groupMentions || []), ...(pub.contactMentions || [])].filter(m => m.state === 'failed' || m.state === 'unknown').length;
   return `${ok}/${total} ACK · ${del} entrega · ${fail} falha`;
 }
 
+function storyOpRow(pub) {
+  const tr = document.createElement('tr');
+  tr.style.cursor = 'pointer';
+  tr.dataset.opid = String(pub.operationId || '');
+  const groupNames = (pub.groupMentions || []).map(m => m.groupName || maskJid(m.groupJid)).join(', ') || '—';
+  const noticeCls = NOTICE_BADGE_CLASS[pub.noticeState] || 'status-badge-neutral';
+  tr.innerHTML = `
+    <td title="${escapeHtml(pub.createdAt || '')}">${escapeHtml(fmtStoryDate(pub.publishedAt || pub.createdAt))}</td>
+    <td>${escapeHtml(pub.accountName || pub.accountId || '—')}</td>
+    <td>${escapeHtml(STORY_TYPE_LABEL[pub.publicationType] || pub.publicationType || '—')}</td>
+    <td title="${escapeHtml(groupNames)}">${escapeHtml(groupNames.length > 40 ? groupNames.slice(0, 40) + '⬦' : groupNames)}</td>
+    <td>${escapeHtml(STORY_STATE_LABEL[pub.storyState] || pub.storyState || '—')}</td>
+    <td><span class="status-badge ${noticeCls}">${escapeHtml(NOTICE_STATE_LABEL[pub.noticeState] || pub.noticeState || '—')}</span> <small>${escapeHtml(storyNoticesSummary(pub))}</small></td>
+    <td>${escapeHtml(VISUAL_LABEL[pub.visualConfirmation] || pub.visualConfirmation || '—')}</td>`;
+  tr.addEventListener('click', () => openStoryOpDetail(pub.operationId));
+  return tr;
+}
+
+let currentStoryOpDetailId = null;
 async function renderStoryOpsHistory() {
   if (!storyOpsTbody) return;
   try {
@@ -10327,22 +10348,7 @@ async function renderStoryOpsHistory() {
     storyOpsTbody.innerHTML = '';
     storyOpsEmpty.style.display = pubs.length ? 'none' : '';
     if (storyOpsTable) storyOpsTable.style.display = pubs.length ? '' : 'none';
-    for (const pub of pubs) {
-      const tr = document.createElement('tr');
-      tr.style.cursor = 'pointer';
-      const groupNames = (pub.groupMentions || []).map(m => m.groupName || maskJid(m.groupJid)).join(', ') || '—';
-      const noticeCls = NOTICE_BADGE_CLASS[pub.noticeState] || 'status-badge-neutral';
-      tr.innerHTML = `
-        <td title="${escapeHtml(pub.createdAt || '')}">${escapeHtml(fmtStoryDate(pub.publishedAt || pub.createdAt))}</td>
-        <td>${escapeHtml(pub.accountName || pub.accountId || '—')}</td>
-        <td>${escapeHtml(STORY_TYPE_LABEL[pub.publicationType] || pub.publicationType || '—')}</td>
-        <td title="${escapeHtml(groupNames)}">${escapeHtml(groupNames.length > 40 ? groupNames.slice(0, 40) + '⬦' : groupNames)}</td>
-        <td>${escapeHtml(STORY_STATE_LABEL[pub.storyState] || pub.storyState || '—')}</td>
-        <td><span class="status-badge ${noticeCls}">${escapeHtml(NOTICE_STATE_LABEL[pub.noticeState] || pub.noticeState || '—')}</span> <small>${escapeHtml(storyNoticesSummary(pub))}</small></td>
-        <td>${escapeHtml(VISUAL_LABEL[pub.visualConfirmation] || pub.visualConfirmation || '—')}</td>`;
-      tr.addEventListener('click', () => openStoryOpDetail(pub.operationId));
-      storyOpsTbody.appendChild(tr);
-    }
+    for (const pub of pubs) storyOpsTbody.appendChild(storyOpRow(pub));
   } catch (e) {
     storyOpsTbody.innerHTML = '';
     if (storyOpsEmpty) { storyOpsEmpty.textContent = `Falha ao carregar histórico: ${e && e.message || e}`; storyOpsEmpty.style.display = ''; }
@@ -10351,9 +10357,10 @@ async function renderStoryOpsHistory() {
 
 async function openStoryOpDetail(opId) {
   if (!storyOpDetail) return;
+  currentStoryOpDetailId = String(opId || '') || null;
   const res = await window.api.getStoryOpDetail(opId);
   const pub = res && res.success ? res.publication : null;
-  if (!pub) { storyOpDetail.style.display = 'none'; return; }
+  if (!pub) { storyOpDetail.style.display = 'none'; currentStoryOpDetailId = null; return; }
   const mentionRows = [...(pub.groupMentions || []), ...(pub.contactMentions || [])].map(m => {
     const label = m.kind === 'group' ? (m.groupName || maskJid(m.groupJid)) : `Contato ${maskJid(m.target)}`;
     const jid = m.kind === 'group' ? m.groupJid : m.target;
@@ -10363,8 +10370,12 @@ async function openStoryOpDetail(opId) {
     return `<tr><td>${escapeHtml(label)}<br><small>${escapeHtml(maskJid(jid))}</small></td>
       <td>${escapeHtml(NOTICE_STATE_LABEL[m.state] || m.state || '—')}<br><small>${escapeHtml(m.transmitResult || '')}${escapeHtml(res2)}<br>${escapeHtml(receipts)}${escapeHtml(err)}</small></td></tr>`;
   }).join('');
-  const visualBtns = ['confirmed', 'rejected', 'pending'].map(v =>
-    `<button class="btn btn-ghost btn-xs" data-visual="${v}" type="button">${v === 'confirmed' ? 'Confirmar cartão' : v === 'rejected' ? 'Rejeitar' : 'Voltar a pendente'}</button>`).join(' ');
+  const canConfirmVisual = ['status_published', 'completed', 'notices_sent'].includes(pub.stage) && !!pub.statusId;
+  const confirmTitle = canConfirmVisual ? '' : 'Só é possível confirmar visualmente após o Status ser publicado (statusId presente).';
+  const visualBtns = ['confirmed', 'rejected', 'pending'].map(v => {
+    const dis = v === 'confirmed' && !canConfirmVisual;
+    return `<button class="btn btn-ghost btn-xs" data-visual="${v}" type="button" ${dis ? 'disabled title="' + escapeHtml(confirmTitle) + '"' : ''}>${v === 'confirmed' ? 'Confirmar cartão' : v === 'rejected' ? 'Rejeitar' : 'Voltar a pendente'}</button>`;
+  }).join(' ');
   storyOpDetail.innerHTML = `
     <div class="card" style="margin:0;">
       <div class="card-head"><h3>Publicação ${escapeHtml(pub.operationId || '')}</h3>
@@ -10387,6 +10398,41 @@ async function openStoryOpDetail(opId) {
 }
 
 if (btnStoryHistoryRefresh) btnStoryHistoryRefresh.addEventListener('click', renderStoryOpsHistory);
+
+// story-op-updated: emitido pelo main SOMENTE após _opSave persistir.
+// Atualização cirúrgica — busca só a op afetada (getStoryOpDetail) e
+// troca/inser a linha; sem refetch da tabela e sem polling. Eventos
+// em rajada (publicação → notices → visual) são agrupados por 400ms.
+let storyOpUpdateTimer = null;
+const pendingStoryOpUpdates = new Set();
+async function flushStoryOpUpdates() {
+  const ids = [...pendingStoryOpUpdates];
+  pendingStoryOpUpdates.clear();
+  for (const opId of ids) {
+    try {
+      const res = await window.api.getStoryOpDetail(opId);
+      const pub = res && res.success ? res.publication : null;
+      if (!pub || !storyOpsTbody) continue;
+      const old = storyOpsTbody.querySelector(`tr[data-opid="${CSS.escape(String(opId))}"]`);
+      if (old) old.replaceWith(storyOpRow(pub));
+      else storyOpsTbody.prepend(storyOpRow(pub)); // op nova → topo
+      if (storyOpsEmpty) storyOpsEmpty.style.display = 'none';
+      if (storyOpsTable) storyOpsTable.style.display = '';
+      if (currentStoryOpDetailId === String(opId) && storyOpDetail && storyOpDetail.style.display !== 'none') {
+        openStoryOpDetail(opId); // detalhe aberto → reflete o novo estado
+      }
+    } catch (e) { /* linha fica como está — próximo refresh manual corrige */ }
+  }
+}
+if (window.api && window.api.onStoryOpUpdated) {
+  window.api.onStoryOpUpdated((payload) => {
+    const opId = payload && payload.opId;
+    if (!opId) return;
+    pendingStoryOpUpdates.add(String(opId));
+    clearTimeout(storyOpUpdateTimer);
+    storyOpUpdateTimer = setTimeout(flushStoryOpUpdates, 400);
+  });
+}
 
 // Recarrega quando a aba de configurações é exibida e na inicialização.
 (function hookStoryHistoryTab() {

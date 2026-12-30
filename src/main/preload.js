@@ -181,6 +181,9 @@ setStoryVisualConfirmation: (opId, value) => ipcRenderer.invoke('set-story-visua
   onStoryBaileysState: (callback) => {
     ipcRenderer.on('story-baileys-state', (_event, data) => callback(data));
   },
+  onStoryOpUpdated: (callback) => {
+    ipcRenderer.on('story-op-updated', (_event, data) => callback(data));
+  },
   onGroupsSynced: (callback) => {
     ipcRenderer.on('groups-synced', (_event, data) => callback(data));
   },

@@ -1338,3 +1338,91 @@ test('contactJids: PN e LID numéricos válidos continuam aceitos', async () => 
   assert.ok(opts.statusMentions.includes(LID));
   assert.strictEqual(opts.statusMentions.length, 3, 'grupo + PN + LID');
 });
+
+// ===== P7: rejeição >5 alvos persistida + outcomes sem noticeId =====
+
+test('P7: 6 grupos → op persistida failed com motivo + throw preservado + zero envio', async () => {
+  const s = makeService();
+  const { sock, calls } = fakeSock();
+  s.sock = sock; s.status = 'Conectado';
+  const six = [...GROUPS_5, '120363000000000006@g.us'];
+  const err = await s.publishStoryForGroup(baseParams({ groupJids: six })).then(() => null, e => e);
+  assert.ok(err, 'rejeição continua lançando erro');
+  assert.strictEqual(err.code, 'TOO_MANY_STATUS_MENTIONS');
+  assert.strictEqual(err.message, 'Menção nativa limitada a 5 alvos por Status (grupos + contatos) — 6 selecionados. Reduza a seleção.');
+  assert.strictEqual(calls.sendMessage, 0, 'sendMessage NUNCA chamado');
+  const op = s._opLoad(err.opId);
+  assert.ok(op, 'op de rejeição persistida no History');
+  assert.strictEqual(op.stage, 'failed');
+  assert.strictEqual(op.errorCode, 'TOO_MANY_STATUS_MENTIONS');
+  assert.strictEqual(op.errorCount, 6);
+  assert.strictEqual(op.mentionJids.length, 6, 'auditoria guarda todos os alvos rejeitados');
+  assert.ok(op.mentionJids.every(j => /@g\.us$/.test(j)));
+  assert.strictEqual(op.visualConfirmation, 'not_applicable');
+});
+
+test('P7: 5 grupos → aceita, mentionJids completo e 5 notices registradas', async () => {
+  const s = makeService();
+  const { sock } = fakeSock({
+    sendImpl: async () => ({
+      key: { id: 'S_5G', remoteJid: 'status@broadcast', fromMe: true },
+      statusMentionResults: GROUPS_5.map((t, i) => ({ target: t, noticeId: `N5_${i}`, ok: true, uncertain: false, error: null }))
+    })
+  });
+  uniqueParticipants(sock);
+  s.sock = sock; s.status = 'Conectado';
+  await s.publishStoryForGroup(baseParams({ groupJids: GROUPS_5 }));
+  const op = s._opLoad(s.lastStoryResult.operationId);
+  assert.strictEqual(op.mentionJids.length, 5);
+  assert.strictEqual(op.notices.length, 5, 'uma notice por alvo');
+  assert.ok(op.notices.every(n => n.ok && n.noticeId));
+});
+
+test('P7: outcome sem noticeId marcado com motivo (ok true e false)', () => {
+  const s = makeService();
+  const op = { opId: 'opN', notices: [] };
+  s._mergeNoticeOutcomes(op, [
+    { target: G1, noticeId: null, ok: true },
+    { target: G2, noticeId: null, ok: false, error: 'rejected' }
+  ]);
+  const n1 = op.notices.find(n => n.target === G1);
+  const n2 = op.notices.find(n => n.target === G2);
+  assert.strictEqual(n1.noticeId, null);
+  assert.strictEqual(n1.motivo, 'outcome_sem_notice_id');
+  assert.strictEqual(n1.ok, true, 'ok preservado — o motivo é o marcador, não reclassificação');
+  assert.strictEqual(n2.noticeId, null);
+  assert.strictEqual(n2.motivo, 'outcome_sem_notice_id');
+  assert.strictEqual(n2.ok, false);
+});
+
+test('P7: outcome COM noticeId não recebe motivo; merge preserva noticeId anterior', () => {
+  const s = makeService();
+  const op = { opId: 'opN2', notices: [] };
+  s._mergeNoticeOutcomes(op, [{ target: G1, noticeId: 'N_1', ok: true }]);
+  s._mergeNoticeOutcomes(op, [{ target: G1, noticeId: null, ok: true }]);
+  const n = op.notices[0];
+  assert.strictEqual(n.noticeId, 'N_1', 'noticeId anterior preservado no merge');
+  assert.strictEqual(n.motivo, undefined, 'noticeId efetivo existe → sem motivo');
+});
+
+test('P7: statusMentions exportado sanitizado; JIDs completos permanecem no disco', () => {
+  const { saveStoryOps, loadStoryOps } = require('../src/services/storyBaileysV7Service');
+  const hist = require('../src/services/storyHistory');
+  const PN = '5511988776655@s.whatsapp.net';
+  saveStoryOps({
+    opS: {
+      opId: 'opS', accountId: 'acc_ops', stage: 'completed', statusId: 'SID_S',
+      groupJids: [G1], mentionJids: [G1, PN], contactJids: [PN],
+      notices: [{ target: PN, noticeId: 'N_S', ok: true, at: 1 }],
+      createdAt: 1, updatedAt: 1
+    }
+  });
+  const disk = loadStoryOps().ops.opS;
+  assert.ok(disk.mentionJids.includes(PN), 'JID completo no armazenamento interno (regra 3)');
+  const detail = hist.getStoryOpDetail('opS');
+  assert.ok(Array.isArray(detail.statusMentions) && detail.statusMentions.length === 2);
+  const maskedContact = detail.statusMentions.find(m => m.includes('@s.whatsapp.net'));
+  assert.ok(maskedContact && !maskedContact.includes('988776655'), 'telefone mascarado na exportação');
+  assert.strictEqual(detail.contactCount, 1);
+  assert.strictEqual(detail.groupCount, 1);
+});

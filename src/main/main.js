@@ -44,7 +44,7 @@ const { parseGroupLinks } = require('../services/groupLinkImport');
 const { pickRecheckBatch, RECHECK_MAX_ATTEMPTS, inviteFailureDiag, pendingDiagOf, summarizePendingChecks, isUnverifiedLink, nextRetryAtFor } = require('../services/groupLinkRecheck');
 const chatQuarantine = require('../services/chatQuarantine');
 const tempCleanup = require('../services/tempAccountCleanup');
-const { getStoryV7Service, storyOpsForAccount } = require('../services/storyBaileysV7Service');
+const { getStoryV7Service, storyOpsForAccount, onStoryOpUpdate } = require('../services/storyBaileysV7Service');
 const accountRoles = require('../services/accountRoles');
 const storyHistory = require('../services/storyHistory');
 const { extractWhatsAppSnapshot, extractAccountDetails, extractProfilePhotos, readChatIdentity, resolveContactMessageViaStore, extractChatMessages, loadEarlierChatMessages, markChatRead, bindAccountProfileEvents, bindChatIdentityEvents, openChatForHistory, extractRenderedMedia, sweepChatMedia, extractChatImageMedia, extractChatAudioMedia, extractUnmatchedChatImages, extractStoreMedia, checkGroupInvite, joinGroupInvite, joinGroupInviteViaAcceptPage, hideCommunityForGroup, exitCommunityForGroup, archiveChatByJid, inspectChatsCommunity, findCommunityForGroup, checkGroupSendPermission, leaveGroupViaPage, sendTextMessageViaStore, sendTextMessageViaDom, sendContactMessageViaStore, openChatForReply, sendMediaMessageViaStore, mimeForAttachment } = require('../services/waWebStore');
@@ -389,6 +389,14 @@ const storyService = getStoryV7Service(
   },
   () => config.accounts || []
 );
+
+// Ops de Story persistidas → renderer atualiza a linha sem polling.
+// O evento só é disparado DEPOIS de saveStoryOps concluir.
+onStoryOpUpdate((payload) => {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('story-op-updated', payload);
+  }
+});
 
 // Migração única v6→v7: circuitos 'broadcast' abertos por evidência do
 // motor antigo (relayMessage/mentionedJid, etapa 'relay', bad-request do

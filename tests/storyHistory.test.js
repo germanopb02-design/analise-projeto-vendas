@@ -93,7 +93,7 @@ test('story_with_group_mentions: 1 grupo gera menÃ§Ã£o independente', () => 
   const m = pub.groupMentions[0];
   assert.strictEqual(m.groupJid, G1);
   assert.strictEqual(m.noticeId, 'N1');
-  assert.strictEqual(m.state, 'delivered');
+  assert.strictEqual(m.state, 'read'); // read>0 é estado próprio (P3)
   assert.strictEqual(m.ack, true);
   assert.deepStrictEqual(m.receipts, { delivered: 3, read: 1 });
 });
@@ -112,8 +112,8 @@ test('story com 3 menÃ§Ãµes: cada grupo tem registro prÃ³prio', () => {
   }) });
   const pub = hist.getStoryOpDetail('op1');
   assert.strictEqual(pub.groupMentions.length, 3);
-  assert.strictEqual(pub.groupMentions[0].state, 'delivered');
-  assert.strictEqual(pub.groupMentions[1].state, 'delivered');
+  assert.strictEqual(pub.groupMentions[0].state, 'delivered'); // read=0
+  assert.strictEqual(pub.groupMentions[1].state, 'read');       // read=2
   assert.strictEqual(pub.groupMentions[2].state, 'failed');
   assert.strictEqual(pub.groupMentions[2].error, 'timeout');
   // Estados individuais â€” falha de um nÃ£o contamina os outros
@@ -153,7 +153,7 @@ test('receipts: delivered e read aparecem no registro da menÃ§Ã£o', () => {
     receiptStatus: { notices: { N1: { delivered: 7, read: 4 } } }
   }) });
   const m = hist.getStoryOpDetail('op1').groupMentions[0];
-  assert.strictEqual(m.state, 'delivered');
+  assert.strictEqual(m.state, 'read'); // read=4>0 (P3)
   assert.strictEqual(m.receipts.delivered, 7);
   assert.strictEqual(m.receipts.read, 4);
 });
@@ -395,4 +395,178 @@ test('contatos/LIDs mascarados no histórico e no storyOpsForAccount; payload dr
   const opX = ops[0];
   const rawOps = JSON.stringify(opX);
   assert.ok(!rawOps.includes('5511988776655'), 'storyOpsForAccount não pode vazar telefone');
+});
+
+// ---------- P6: resolução de nome de grupo no History ----------
+test('groupNameFor: op.groupNames tem prioridade sobre groupReport.name', () => {
+  writeOps({ opN: baseOp({
+    mentionJids: [G1], groupJids: [G1],
+    groupNames: { [G1]: 'Nome do Dispatcher' },
+    groupReport: [{ jid: G1, name: 'Nome do Cache', status: 'ok' }]
+  })});
+  const pub = hist.getStoryOpDetail('opN');
+  assert.strictEqual(pub.groupMentions[0].groupName, 'Nome do Dispatcher');
+});
+
+test('groupNameFor: groupNames null e undefined caem para groupReport.name', () => {
+  for (const gn of [null, undefined]) {
+    writeOps({ opN2: baseOp({
+      opId: 'opN2',
+      mentionJids: [G1], groupJids: [G1],
+      groupNames: gn,
+      groupReport: [{ jid: G1, name: 'PAPITO', status: 'ok' }]
+    })});
+    const pub = hist.getStoryOpDetail('opN2');
+    assert.strictEqual(pub.groupMentions[0].groupName, 'PAPITO', `groupNames=${gn} deve usar groupReport.name`);
+  }
+});
+
+test('groupNameFor: sem groupNames/groupReport.name → JID marcado como não resolvido', () => {
+  writeOps({ opOld: baseOp({
+    opId: 'opOld',
+    mentionJids: [G1], groupJids: [G1],
+    groupNames: null,
+    groupReport: [{ jid: G1, status: 'ok' }] // op antiga: sem campo name
+  })});
+  const pub = hist.getStoryOpDetail('opOld');
+  const name = pub.groupMentions[0].groupName;
+  assert.ok(name.includes(G1), 'JID preservado para identificação');
+  assert.ok(name.includes('não resolvido'), 'indicação visual de nome não resolvido');
+  assert.notStrictEqual(name, G1, 'não pode ser JID cru sem indicação');
+});
+
+test('groupNameFor: groupsCache da sessão resolve nome quando op não tem', () => {
+  // Injeta cache falso na sessão do manager (sem conectar nada).
+  const mgr = svc.getStoryV7Service();
+  const fake = { groupsCache: [{ jid: G2, name: 'Grupo Cache' }] };
+  const had = mgr.sessions.has('acc_div2');
+  const prev = had ? mgr.sessions.get('acc_div2') : null;
+  mgr.sessions.set('acc_div2', fake);
+  try {
+    writeOps({ opC: baseOp({
+      opId: 'opC',
+      mentionJids: [G2], groupJids: [G2],
+      groupNames: null, groupReport: [{ jid: G2, status: 'ok' }]
+    })});
+    const pub = hist.getStoryOpDetail('opC');
+    assert.strictEqual(pub.groupMentions[0].groupName, 'Grupo Cache');
+  } finally {
+    if (had) mgr.sessions.set('acc_div2', prev); else mgr.sessions.delete('acc_div2');
+  }
+});
+
+test('groupNameFor é função de módulo: this undefined não quebra', () => {
+  // buildPublicationRecord → groupNameFor roda sem this; se quebrasse,
+  // getStoryOpDetail lançaria. Este teste é a prova direta.
+  writeOps({ opT: baseOp({ opId: 'opT', mentionJids: [G1], groupJids: [G1] }) });
+  const pub = hist.getStoryOpDetail('opT');
+  assert.ok(pub.groupMentions[0].groupName.length > 0);
+});
+
+// ---------- groupsCacheFor: bordas (nota P6) ----------
+test('groupsCacheFor: conta sem sessão → null, sem lançar, sem conectar', () => {
+  writeOps({ opNC: baseOp({ opId: 'opNC', accountId: 'acc_inexistente', mentionJids: [G1], groupJids: [G1] }) });
+  const pub = hist.getStoryOpDetail('opNC'); // não pode lançar
+  assert.ok(pub.groupMentions[0].groupName.includes('não resolvido'));
+});
+
+test('groupsCacheFor: sessão com groupsCache vazio → fallback JID marcado', () => {
+  const mgr = svc.getStoryV7Service();
+  const fake = { groupsCache: [] };
+  const had = mgr.sessions.has('acc_div3');
+  const prev = had ? mgr.sessions.get('acc_div3') : null;
+  mgr.sessions.set('acc_div3', fake);
+  try {
+    writeOps({ opE: baseOp({ opId: 'opE', accountId: 'acc_div3', mentionJids: [G1], groupJids: [G1], groupNames: null, groupReport: [{ jid: G1, status: 'ok' }] }) });
+    const pub = hist.getStoryOpDetail('opE');
+    assert.ok(pub.groupMentions[0].groupName.includes('não resolvido'));
+  } finally {
+    if (had) mgr.sessions.set('acc_div3', prev); else mgr.sessions.delete('acc_div3');
+  }
+});
+
+// ---------- P3: estado 'read' distinto de 'delivered' ----------
+function opWithReceipts(noticeId, receipts) {
+  return baseOp({
+    mentionJids: [G1], groupJids: [G1],
+    notices: [{ target: G1, ok: true, noticeId, at: 1 }],
+    receiptStatus: { notices: { [noticeId]: receipts } }
+  });
+}
+
+test('noticeStateFor: read>0 → state read (não delivered)', () => {
+  writeOps({ opR: opWithReceipts('N_R', { delivered: 5, read: 2 }) });
+  const pub = hist.getStoryOpDetail('opR');
+  assert.strictEqual(pub.groupMentions[0].state, 'read');
+  assert.strictEqual(pub.groupMentions[0].receipts.read, 2);
+});
+
+test('noticeStateFor: delivered>0 read=0 → delivered; só ack → acknowledged', () => {
+  writeOps({
+    opD: opWithReceipts('N_D', { delivered: 4, read: 0 }),
+    opA: opWithReceipts('N_A', { delivered: 0, read: 0 })
+  });
+  assert.strictEqual(hist.getStoryOpDetail('opD').groupMentions[0].state, 'delivered');
+  assert.strictEqual(hist.getStoryOpDetail('opA').groupMentions[0].state, 'acknowledged');
+});
+
+test('noticeStateFor: read propaga para contactMentions também', () => {
+  const PN = '5511988776655@s.whatsapp.net';
+  writeOps({ opCR: baseOp({
+    mentionJids: [PN], contactJids: [PN],
+    notices: [{ target: PN, ok: true, noticeId: 'N_C', at: 1 }],
+    receiptStatus: { notices: { N_C: { delivered: 3, read: 1 } } }
+  })});
+  const pub = hist.getStoryOpDetail('opCR');
+  assert.strictEqual(pub.contactMentions[0].state, 'read');
+});
+
+// ---------- P2: confirmação visual só em stage válido ----------
+test('confirm rejeitado em dry_run e failed (mesmo com statusId)', () => {
+  writeOps({
+    opDry: baseOp({ opId: 'opDry', stage: 'dry_run', statusId: null, visualConfirmation: 'not_applicable' }),
+    opFail: baseOp({ opId: 'opFail', stage: 'failed', statusId: null }),
+    opFailSid: baseOp({ opId: 'opFailSid', stage: 'failed', statusId: 'SID_X' })
+  });
+  for (const id of ['opDry', 'opFail', 'opFailSid']) {
+    const r = hist.setStoryVisualConfirmation(id, 'confirmed');
+    assert.strictEqual(r.success, false, `${id} não pode ser confirmada`);
+    assert.strictEqual(r.code, 'INVALID_STAGE_FOR_VISUAL_CONFIRMATION');
+    assert.strictEqual(readOps()[id].visualConfirmation, id === 'opDry' ? 'not_applicable' : 'pending', 'estado visual não foi alterado');
+  }
+});
+
+test('confirm rejeitado em preparing/status_sending; aceito em status_published/completed/notices_sent', () => {
+  writeOps({
+    opPrep: baseOp({ opId: 'opPrep', stage: 'preparing', statusId: null }),
+    opSend: baseOp({ opId: 'opSend', stage: 'status_sending', statusId: null }),
+    opPub: baseOp({ opId: 'opPub', stage: 'status_published', statusId: 'SID_PUB' }),
+    opComp: baseOp({ opId: 'opComp', stage: 'completed', statusId: 'SID_COMP' }),
+    opNS: baseOp({ opId: 'opNS', stage: 'notices_sent', statusId: 'SID_NS' })
+  });
+  assert.strictEqual(hist.setStoryVisualConfirmation('opPrep', 'confirmed').code, 'INVALID_STAGE_FOR_VISUAL_CONFIRMATION');
+  assert.strictEqual(hist.setStoryVisualConfirmation('opSend', 'confirmed').code, 'INVALID_STAGE_FOR_VISUAL_CONFIRMATION');
+  for (const id of ['opPub', 'opComp', 'opNS']) {
+    const r = hist.setStoryVisualConfirmation(id, 'confirmed');
+    assert.strictEqual(r.success, true, `${id} confirmável`);
+    const op = readOps()[id];
+    assert.strictEqual(op.visualConfirmation, 'confirmed');
+    assert.strictEqual(op.visualBy, 'user');
+    assert.ok(op.visualAt > 0);
+  }
+});
+
+test('confirm em status_published sem statusId → MISSING_STATUS_ID', () => {
+  writeOps({ opNoSid: baseOp({ opId: 'opNoSid', stage: 'status_published', statusId: null }) });
+  const r = hist.setStoryVisualConfirmation('opNoSid', 'confirmed');
+  assert.strictEqual(r.success, false);
+  assert.strictEqual(r.code, 'MISSING_STATUS_ID');
+});
+
+test('reject e pending funcionam em qualquer stage', () => {
+  writeOps({ opAny: baseOp({ opId: 'opAny', stage: 'dry_run', statusId: null, visualConfirmation: 'not_applicable' }) });
+  assert.strictEqual(hist.setStoryVisualConfirmation('opAny', 'rejected').success, true);
+  assert.strictEqual(readOps().opAny.visualConfirmation, 'rejected');
+  assert.strictEqual(hist.setStoryVisualConfirmation('opAny', 'pending').success, true);
+  assert.strictEqual(readOps().opAny.visualConfirmation, 'pending');
 });

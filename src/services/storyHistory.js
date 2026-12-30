@@ -14,7 +14,7 @@
 // ACK ≠ entrega ≠ leitura ≠ cartão renderizado. visualConfirmation NUNCA
 // é marcada por ACK/receipt — somente por confirmação humana via IPC.
 
-const { loadStoryOps, saveStoryOps, deriveStoryOpState } = require('./storyBaileysV7Service');
+const { loadStoryOps, saveStoryOps, deriveStoryOpState, getStoryV7Service, notifyStoryOpUpdate, appendStoryOpAudit } = require('./storyBaileysV7Service');
 
 // Mascara JID de usuário para exposição (mesma régua do serviço:
 // grupos legíveis, telefones/LIDs com miolo oculto).
@@ -50,6 +50,10 @@ function sanitizeAudit(audit) {
 }
 
 const VISUAL_STATES = new Set(['pending', 'confirmed', 'rejected', 'not_applicable']);
+// 'confirmed' só faz sentido depois que o Status foi aceito pelo
+// servidor — dry_run/failed/preparing nunca podem ser "visualmente
+// confirmados" (poluiria a auditoria). reject/pending seguem livres.
+const VISUAL_CONFIRM_STAGES = new Set(['status_published', 'completed', 'notices_sent']);
 
 // Estado do Story no vocabulário da missão (deriveStoryOpState usa
 // nomes internos mais granulares — aqui mapeamos para os 5 canônicos).
@@ -79,7 +83,7 @@ function noticeStateFor(notice, op, isGroup) {
       ? op.receiptStatus.notices[String(notice.noticeId)] : null;
     const delivered = snap ? (snap.delivered || 0) + (snap.read || 0) : 0;
     const read = snap ? (snap.read || 0) : 0;
-    if (read > 0) return 'delivered'; // leitura implica entrega; detalhe em receipts
+    if (read > 0) return 'read'; // leitura é estado próprio — não colapsa em delivered
     if (delivered > 0) return 'delivered';
     return 'acknowledged'; // servidor confirmou a notice; entrega ainda não vista
   }
@@ -87,24 +91,42 @@ function noticeStateFor(notice, op, isGroup) {
   return 'failed';
 }
 
-function groupNameFor(op, jid) {
+// groupsCache da sessão da conta da operação — SOMENTE leitura, nunca
+// conecta nem cria socket. null quando o serviço não está disponível.
+function groupsCacheFor(accountId) {
+  try {
+    const mgr = getStoryV7Service();
+    const s = mgr && mgr.sessions && typeof mgr.sessions.get === 'function'
+      ? mgr.sessions.get(String(accountId)) : null;
+    return s && Array.isArray(s.groupsCache) ? s.groupsCache : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+// Nome de exibição do grupo: op.groupNames (objeto {jid:nome}) →
+// groupReport[].name → groupsCache da sessão → JID marcado como não
+// resolvido. Função de módulo — this é sempre undefined; o cache vem
+// por parâmetro, nunca por this.
+function groupNameFor(op, jid, groupsCache) {
   const names = op.groupNames && typeof op.groupNames === 'object' ? op.groupNames : null;
   if (names && names[jid]) return names[jid];
   const rep = Array.isArray(op.groupReport) ? op.groupReport.find(g => g && g.jid === jid) : null;
   if (rep && rep.name && rep.name !== jid) return rep.name;
-  const cached = (this && this.groupsCache) || null;
-  return jid;
+  const cached = Array.isArray(groupsCache) ? groupsCache.find(g => g && g.jid === jid) : null;
+  if (cached && cached.name) return cached.name;
+  return `${jid} (nome não resolvido)`;
 }
 
 // Registro de auditoria de UMA menção de grupo dentro da publicação.
-function buildGroupMention(op, jid) {
+function buildGroupMention(op, jid, groupsCache) {
   const notice = (Array.isArray(op.notices) ? op.notices : []).find(n => n && String(n.target) === String(jid)) || null;
   const snap = notice && notice.noticeId && op.receiptStatus && op.receiptStatus.notices
     ? op.receiptStatus.notices[String(notice.noticeId)] : null;
   return {
     kind: 'group',
     groupJid: jid,
-    groupName: groupNameFor(op, jid),
+    groupName: groupNameFor(op, jid, groupsCache),
     operationId: op.opId,
     accountId: op.accountId,
     statusId: op.statusId || null,
@@ -172,7 +194,7 @@ function buildPublicationRecord(op, account) {
     dryRun,
     media: o.imagePath ? { path: o.imagePath, kind: /\.(mp4|mov|webm|3gp)$/i.test(o.imagePath) ? 'video' : 'image' } : null,
     text: typeof o.text === 'string' ? o.text.slice(0, 500) : null,
-    groupMentions: groupJids.map(j => buildGroupMention(o, j)),
+    groupMentions: groupJids.map(j => buildGroupMention(o, j, groupsCacheFor(o.accountId))),
     contactMentions: contactJids.map(j => buildContactMention(o, j)),
     groupCount: groupJids.length,
     contactCount: contactJids.length,
@@ -189,6 +211,9 @@ function buildPublicationRecord(op, account) {
       notices: o.receiptStatus && o.receiptStatus.notices ? o.receiptStatus.notices : {}
     },
     notices: Array.isArray(o.notices) ? o.notices.map(n => n && typeof n === 'object' ? { ...n, target: maskJidForExport(n.target) } : n) : [],
+    // statusMentions efetivos — sanitizados SÓ na exportação; no disco
+    // (mentionJids) permanecem os JIDs completos.
+    statusMentions: mentions.map(maskJidForExport),
     groupReport: Array.isArray(o.groupReport) ? o.groupReport : [],
     // Payload efetivamente transmitido (sanitizado) — diagnóstico real.
     audit: sanitizeAudit(o.audit || o.payload),
@@ -205,7 +230,7 @@ function buildPublicationRecord(op, account) {
 }
 
 function listStoryHistory({ context, accountId, limit = 100 } = {}) {
-  const ops = loadStoryOps();
+  const ops = loadStoryOps().ops;
   let accounts = [];
   try {
     const { loadConfig } = require('./storage');
@@ -223,7 +248,7 @@ function listStoryHistory({ context, accountId, limit = 100 } = {}) {
 }
 
 function getStoryOpDetail(opId) {
-  const ops = loadStoryOps();
+  const ops = loadStoryOps().ops;
   const op = ops[String(opId || '')];
   if (!op) return null;
   let account = null;
@@ -241,14 +266,41 @@ function setStoryVisualConfirmation(opId, value) {
   if (!VISUAL_STATES.has(v) || v === 'not_applicable') {
     return { success: false, error: "Valor inválido — use 'confirmed', 'rejected' ou 'pending'." };
   }
-  const ops = loadStoryOps();
+  const ops = loadStoryOps().ops;
   const op = ops[String(opId || '')];
   if (!op) return { success: false, error: 'Operação não encontrada.' };
+  if (v === 'confirmed') {
+    if (!VISUAL_CONFIRM_STAGES.has(String(op.stage || ''))) {
+      return {
+        success: false, code: 'INVALID_STAGE_FOR_VISUAL_CONFIRMATION',
+        error: `Confirmação visual só é válida após o Status ser publicado (stage atual: ${op.stage || '?'}).`
+      };
+    }
+    if (!op.statusId) {
+      return {
+        success: false, code: 'MISSING_STATUS_ID',
+        error: 'Operação sem statusId — o servidor não confirmou publicação; não há cartão a verificar.'
+      };
+    }
+  }
   op.visualConfirmation = v;
   op.visualAt = v === 'pending' ? null : Date.now();
   op.visualBy = 'user';
   ops[String(opId)] = op;
-  saveStoryOps(ops);
+  const res = saveStoryOps(ops);
+  if (!res.ok) {
+    appendStoryOpAudit({
+      type: 'op_save_error', opId: String(opId), accountId: op.accountId,
+      stage: op.stage, error: String(res.error && res.error.message || res.error)
+    });
+    return { success: false, error: 'Falha ao persistir a confirmação — verifique o disco/log.' };
+  }
+  appendStoryOpAudit({
+    type: 'visual_confirmation', opId: String(opId), accountId: op.accountId,
+    stage: op.stage, visualAction: v, visualBy: 'user', visualAt: op.visualAt
+  });
+  // Persistiu → avisa a UI (após a escrita, nunca antes).
+  notifyStoryOpUpdate({ opId: String(opId), stage: op.stage, accountId: op.accountId, visualConfirmation: v });
   return { success: true, operationId: String(opId), visualConfirmation: v };
 }
 

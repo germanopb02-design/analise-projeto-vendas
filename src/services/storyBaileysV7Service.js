@@ -337,25 +337,166 @@ function saveStoryPrivacy(accountId, value) {
   } catch (err) { /* best-effort */ }
 }
 
-function loadStoryOps() {
+const STORY_OPS_BAK = STORY_OPS_FILE + '.bak';
+const STORY_OPS_TMP = STORY_OPS_FILE + '.tmp';
+// Audit log append-only (JSONL): transições de estágio, confirmações
+// visuais, rejeições e erros de escrita — a única garantia de histórico
+// para ops evictadas da UI. Rotação por tamanho; nunca bloqueia.
+const STORY_OPS_AUDIT_FILE = path.join(DATA_DIR, 'story-ops-audit.jsonl');
+const STORY_OPS_AUDIT_MAX_BYTES = 10 * 1024 * 1024;
+const STORY_OPS_AUDIT_KEEP = 20;
+const STORY_OPS_CORRUPT_KEEP = 5;
+
+// Append de um evento no audit log. Retorna { ok } — falha vira
+// warning, nunca exceção (auditoria não pode derrubar publicação).
+function appendStoryOpAudit(event) {
   try {
-    const parsed = JSON.parse(fs.readFileSync(STORY_OPS_FILE, 'utf8'));
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    try {
+      if (fs.statSync(STORY_OPS_AUDIT_FILE).size > STORY_OPS_AUDIT_MAX_BYTES) {
+        const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+        fs.renameSync(STORY_OPS_AUDIT_FILE, `${STORY_OPS_AUDIT_FILE}.${stamp}`);
+        const rotated = fs.readdirSync(DATA_DIR)
+          .filter(f => f.startsWith('story-ops-audit.jsonl.'))
+          .sort();
+        for (const f of rotated.slice(0, Math.max(0, rotated.length - STORY_OPS_AUDIT_KEEP))) {
+          try { fs.rmSync(path.join(DATA_DIR, f), { force: true }); } catch (e) { /* best-effort */ }
+        }
+      }
+    } catch (e) { /* stat falhou = arquivo ausente ou indisponível — segue para append */ }
+    fs.appendFileSync(STORY_OPS_AUDIT_FILE, JSON.stringify({ ts: Date.now(), ...(event || {}) }) + '\n', 'utf8');
+    return { ok: true };
   } catch (err) {
-    return {};
+    try { console.warn('[Stories] audit log append falhou:', err && err.message); } catch (e) { /* noop */ }
+    return { ok: false, error: err };
   }
 }
 
+// Leitura pontual do audit log para uma op (diagnóstico). Custo
+// linear no tamanho do arquivo — uso sob demanda, não em hot path.
+function readStoryOpAudit(opId) {
+  try {
+    const raw = fs.readFileSync(STORY_OPS_AUDIT_FILE, 'utf8');
+    const id = String(opId || '');
+    return raw.split('\n').filter(Boolean)
+      .map(l => { try { return JSON.parse(l); } catch (e) { return null; } })
+      .filter(e => e && String(e.opId || '') === id);
+  } catch (err) {
+    return [];
+  }
+}
+
+// Lê e valida um JSON de ops; null = ausente ou inválido.
+function _readOpsFile(file) {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+  } catch (err) {
+    return null;
+  }
+}
+
+// Retorna { ops, recovered, corrupted } — NUNCA lança.
+// Arquivo principal inválido → tenta .bak; se .bak também falhar,
+// renomeia o principal para .corrupt.<timestamp> (preserva a evidência)
+// e devolve corrupted:true em vez de {} silencioso — o próximo
+// saveStoryOps não sobrescreve um arquivo que não foi entendido.
+function loadStoryOps() {
+  try {
+    if (!fs.existsSync(STORY_OPS_FILE)) {
+      return { ops: {}, recovered: false, corrupted: false };
+    }
+    const parsed = _readOpsFile(STORY_OPS_FILE);
+    if (parsed) return { ops: parsed, recovered: false, corrupted: false };
+    const bak = _readOpsFile(STORY_OPS_BAK);
+    if (bak) {
+      try { console.warn('[Stories] story-ops.json corrompido — recuperado de .bak.'); } catch (e) { /* noop */ }
+      return { ops: bak, recovered: true, corrupted: false };
+    }
+    try {
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+      fs.renameSync(STORY_OPS_FILE, `${STORY_OPS_FILE}.corrupt.${stamp}`);
+      // .corrupt.* acumulam em data/ — mantém só os N mais recentes.
+      const corrupt = fs.readdirSync(DATA_DIR)
+        .filter(f => f.startsWith('story-ops.json.corrupt.'))
+        .sort();
+      for (const f of corrupt.slice(0, Math.max(0, corrupt.length - STORY_OPS_CORRUPT_KEEP))) {
+        try { fs.rmSync(path.join(DATA_DIR, f), { force: true }); } catch (e) { /* best-effort */ }
+      }
+    } catch (e) { /* best-effort */ }
+    try { console.warn('[Stories] story-ops.json corrompido e sem .bak válido — arquivo preservado como .corrupt.*'); } catch (e) { /* noop */ }
+    return { ops: {}, recovered: false, corrupted: true };
+  } catch (err) {
+    return { ops: {}, recovered: false, corrupted: false };
+  }
+}
+
+// Retorna { ok: true } ou { ok: false, error } — NUNCA lança.
+// O chamador decide o que fazer com a falha (audit log + não notificar
+// a UI); antes o erro era engolido e a UI era notificada sem persistir.
+/**
+ * Persiste ops de forma atômica (tmp → fsync → rename) com backup .bak.
+ *
+ * ⚠️ PREMISSA: esta função assume que NÃO há awaits entre o load e o
+ * save no mesmo tick do event loop. Se um futuro chamador precisar
+ * aguardar algo (IPC, I/O, timer) entre loadStoryOps e saveStoryOps,
+ * um mutex/fila é OBRIGATÓRIO para evitar lost update.
+ *
+ * Evidência: hoje todos os chamadores (_opSave, _flushOpReceipts,
+ * setStoryVisualConfirmation) executam load→save de forma síncrona.
+ *
+ * Retorno: { ok: true } em sucesso; { ok: false, error } em falha
+ * de I/O (não lança exceção — chamadores verificam .ok antes de
+ * notificar).
+ */
 function saveStoryOps(ops) {
+  // Premissa de concorrência: toda sequência load→modify→save é
+  // SÍNCRONA (sem await) — o event loop do Node serializa e lost
+  // update é impossível. Se um dia houver await entre load e save,
+  // adicionar mutex/fila aqui.
+  // .bak = estado ANTERIOR à última escrita (não espelho do atual).
   try {
     const ids = Object.keys(ops);
     if (ids.length > STORY_OPS_CAP) {
-      ids.sort((a, b) => (ops[a].updatedAt || 0) - (ops[b].updatedAt || 0));
+      // Eviction por createdAt (não updatedAt): confirmação visual ou
+      // flush de receipts atualizam updatedAt e NÃO devem proteger uma
+      // op antiga da eviction. Ops legadas sem createdAt caem no
+      // fallback updatedAt (comportamento anterior).
+      const age = (o) => (o && (o.createdAt || o.updatedAt)) || 0;
+      ids.sort((a, b) => age(ops[a]) - age(ops[b]));
       for (const id of ids.slice(0, ids.length - STORY_OPS_CAP)) delete ops[id];
     }
     fs.mkdirSync(DATA_DIR, { recursive: true });
-    fs.writeFileSync(STORY_OPS_FILE, JSON.stringify(ops, null, 2), 'utf8');
-  } catch (err) { /* best-effort — nunca bloqueia a publicação */ }
+    // Escrita atômica: backup do estado anterior → tmp → fsync → rename.
+    // Crash em qualquer ponto deixa ou o arquivo antigo intacto ou o
+    // novo completo — nunca JSON truncado no caminho oficial.
+    if (fs.existsSync(STORY_OPS_FILE)) {
+      try { fs.copyFileSync(STORY_OPS_FILE, STORY_OPS_BAK); } catch (e) { /* best-effort */ }
+    }
+    const fd = fs.openSync(STORY_OPS_TMP, 'w');
+    try {
+      fs.writeFileSync(fd, JSON.stringify(ops, null, 2), 'utf8');
+      fs.fsyncSync(fd);
+    } finally { fs.closeSync(fd); }
+    fs.renameSync(STORY_OPS_TMP, STORY_OPS_FILE);
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err };
+  }
+}
+
+// Barramento de atualização de ops: emitido SOMENTE depois que a
+// persistência concluiu (saveStoryOps retornou). Quem consome (main →
+// renderer) pode confiar que ler a op reflete o estado gravado.
+const _opUpdateListeners = new Set();
+function onStoryOpUpdate(cb) {
+  if (typeof cb === 'function') _opUpdateListeners.add(cb);
+  return () => _opUpdateListeners.delete(cb);
+}
+function notifyStoryOpUpdate(payload) {
+  for (const cb of [..._opUpdateListeners]) {
+    try { cb(payload); } catch (err) { /* listener nunca quebra o fluxo */ }
+  }
 }
 
 // Estados canônicos da operação — vocabulário da máquina de estados
@@ -483,7 +624,7 @@ function deriveStoryOpState(op) {
 // sessão — JIDs de grupo/status já aparecem na interface).
 function storyOpsForAccount(accountId, limit = 25) {
   const id = String(accountId || '');
-  const ops = Object.values(loadStoryOps())
+  const ops = Object.values(loadStoryOps().ops)
     .filter(o => o && String(o.accountId) === id)
     .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
     .slice(0, limit)
@@ -902,8 +1043,9 @@ class StoryBaileysV7Service {
     const dirty = [...this._opReceiptDirty];
     this._opReceiptDirty.clear();
     if (!dirty.length) return;
-    const ops = loadStoryOps();
+    const ops = loadStoryOps().ops;
     let changed = false;
+    const savedIds = [];
     for (const opId of dirty) {
       const op = ops[opId];
       if (!op) continue;
@@ -933,8 +1075,23 @@ class StoryBaileysV7Service {
       op.noticeState = canon.notice;
       ops[opId] = op;
       changed = true;
+      savedIds.push(opId);
     }
-    if (changed) saveStoryOps(ops);
+    if (changed) {
+      const res = saveStoryOps(ops);
+      if (!res.ok) {
+        appendStoryOpAudit({
+          type: 'op_save_error', scope: 'receipt_flush',
+          opIds: savedIds, error: String(res.error && res.error.message || res.error)
+        });
+      } else {
+        // Receipts atualizam estado de entrega/leitura na UI também.
+        for (const opId of savedIds) {
+          const o = ops[opId];
+          if (o) notifyStoryOpUpdate({ opId, stage: o.stage, accountId: o.accountId });
+        }
+      }
+    }
   }
 
   // Marca ids de Status/notices para acompanhamento de receipts.
@@ -1332,9 +1489,11 @@ class StoryBaileysV7Service {
     return this._groupsInflight;
   }
 
-  // Nome de exibição do grupo para o histórico: cache de grupos da
-  // sessão → nome enviado pelo chamador (op.groupNames) → JID.
-  _groupDisplayName(jid) {
+  // Nome de exibição do grupo para o histórico. Ordem de fallback:
+  // nome enviado pelo chamador (op.groupNames) → cache de grupos da
+  // sessão → JID. groupsCache é sempre array ou null — nunca quebra.
+  _groupDisplayName(jid, groupNames) {
+    if (groupNames && typeof groupNames === 'object' && groupNames[jid]) return groupNames[jid];
     const cached = (this.groupsCache || []).find(g => g && g.jid === jid);
     if (cached && cached.name) return cached.name;
     return jid;
@@ -1487,13 +1646,54 @@ class StoryBaileysV7Service {
     op.storyState = canon.story;
     op.noticeState = canon.notice;
     if (!op.visualConfirmation && canon.visual) op.visualConfirmation = canon.visual;
-    const ops = loadStoryOps();
+    const ops = loadStoryOps().ops;
+    const prior = ops[op.opId] || null;
     ops[op.opId] = op;
-    saveStoryOps(ops);
+    const res = saveStoryOps(ops);
+    if (!res.ok) {
+      // Sem persistência → sem notificação à UI; a falha fica no
+      // audit log para diagnóstico (P4 expôs o erro engolido).
+      appendStoryOpAudit({
+        type: 'op_save_error', opId: op.opId, accountId: this.accountId,
+        stage: op.stage, error: String(res.error && res.error.message || res.error)
+      });
+      return;
+    }
+    // Trilha de auditoria pós-persistência: criação, transição de
+    // estágio, rejeição estruturada e sobrescrita por retry.
+    if (!prior) {
+      appendStoryOpAudit({ type: 'op_created', opId: op.opId, accountId: this.accountId, stage: op.stage });
+    } else {
+      if (prior.stage !== op.stage) {
+        appendStoryOpAudit({ type: 'op_stage_changed', opId: op.opId, accountId: this.accountId, from: prior.stage, to: op.stage });
+      }
+      // Retry com mesmo fingerprint recria a op em 'preparing' e
+      // sobrescreve o registro anterior — o audit preserva a rejeição
+      // original (ex.: TOO_MANY_STATUS_MENTIONS) mesmo após eviction.
+      if (op.stage === 'preparing' && prior.stage && prior.stage !== 'preparing') {
+        appendStoryOpAudit({
+          type: 'retry_overwrite', opId: op.opId, accountId: this.accountId,
+          overwrittenStage: prior.stage,
+          overwrittenErrorCode: prior.errorCode || null,
+          mentionJidsCount: Array.isArray(prior.mentionJids) ? prior.mentionJids.length : 0
+        });
+      }
+    }
+    if (op.stage === 'failed' && op.errorCode && (!prior || prior.errorCode !== op.errorCode)) {
+      appendStoryOpAudit({
+        type: 'rejection', opId: op.opId, accountId: this.accountId,
+        errorCode: op.errorCode, errorCount: op.errorCount ?? null,
+        error: typeof op.error === 'string' ? op.error : null,
+        mentionJids: Array.isArray(op.mentionJids) ? op.mentionJids : []
+      });
+    }
+    appendStoryOpAudit({ type: 'op_saved', opId: op.opId, accountId: this.accountId, stage: op.stage });
+    // Após persistir — o renderer pode reler a op com segurança.
+    notifyStoryOpUpdate({ opId: op.opId, stage: op.stage, accountId: this.accountId });
   }
 
   _opLoad(opId) {
-    const ops = loadStoryOps();
+    const ops = loadStoryOps().ops;
     return ops[String(opId)] || null;
   }
 
@@ -1606,9 +1806,13 @@ class StoryBaileysV7Service {
       const prev = byTarget.get(o.target);
       // 'ok' do servidor é terminal; timeout/incerto pode ser retomado.
       if (prev && prev.ok && !o.ok) continue;
+      const nid = o.noticeId || (prev && prev.noticeId) || null;
       byTarget.set(o.target, {
-        target: o.target, noticeId: o.noticeId || (prev && prev.noticeId) || null,
-        ok: !!o.ok, uncertain: !!o.uncertain, error: o.error || null, at: Date.now()
+        target: o.target, noticeId: nid,
+        ok: !!o.ok, uncertain: !!o.uncertain, error: o.error || null, at: Date.now(),
+        // Outcome sem noticeId NÃO é sucesso implícito — marcado
+        // explicitamente para a auditoria não confundir com ACK real.
+        ...(nid ? {} : { motivo: 'outcome_sem_notice_id' })
       });
     }
     op.notices = [...byTarget.values()];
@@ -1666,11 +1870,9 @@ class StoryBaileysV7Service {
       // statusMentions aceita no máximo MAX_STATUS_MENTIONS alvos no
       // total (grupos + contatos) — o servidor rejeita acima disso.
       mentionJids = [...groupMentions, ...contactJids];
-      if (mentionJids.length > MAX_STATUS_MENTIONS) {
-        const err = new Error(`Menção nativa limitada a ${MAX_STATUS_MENTIONS} alvos por Status (grupos + contatos) — ${mentionJids.length} selecionados. Reduza a seleção.`);
-        err.code = 'TOO_MANY_STATUS_MENTIONS';
-        throw err;
-      }
+      // O limite de alvos NÃO lança aqui: a rejeição precisa deixar
+      // registro no History — o throw acontece depois de _opSave com
+      // stage 'failed' + motivo (bloco abaixo, antes da audiência).
       // Resolve PN→LID dos alvos de menção ANTES de qualquer uso
       // (retomada de notices, payload, envio): o servidor rejeita
       // <mentioned_users> com PN de usuário migrado para LID.
@@ -1741,6 +1943,24 @@ class StoryBaileysV7Service {
       };
       this._opSave(op);
 
+      // Rejeição >MAX_STATUS_MENTIONS: op JÁ persistida como 'failed'
+      // com motivo explícito (auditoria no History) — o throw impede
+      // o envio. Contrato do erro idêntico ao anterior (code/message);
+      // dispatcher captura da mesma forma.
+      if (mentionJids.length > MAX_STATUS_MENTIONS) {
+        const msg = `Menção nativa limitada a ${MAX_STATUS_MENTIONS} alvos por Status (grupos + contatos) — ${mentionJids.length} selecionados. Reduza a seleção.`;
+        op.stage = 'failed';
+        op.error = msg;
+        op.errorCode = 'TOO_MANY_STATUS_MENTIONS';
+        op.errorCount = mentionJids.length;
+        op.visualConfirmation = op.visualConfirmation || 'not_applicable';
+        this._opSave(op);
+        const err = new Error(msg);
+        err.code = 'TOO_MANY_STATUS_MENTIONS';
+        err.opId = opId;
+        throw err;
+      }
+
       // Audiência: união dos participantes dos grupos mencionados +
       // conta dona. Em diagMode isola apenas o grupo correspondente
       // (ou só a própria conta em plain/no-mention).
@@ -1776,7 +1996,7 @@ class StoryBaileysV7Service {
           participantLists.push(info.ids);
           groupsOk++;
           groupReport.push({
-            jid: gj, name: this._groupDisplayName(gj), status: 'ok',
+            jid: gj, name: this._groupDisplayName(gj, op.groupNames), status: 'ok',
             participants: info.detail.length, resolved: info.ids.length
           });
         } catch (err) {
@@ -1791,7 +2011,7 @@ class StoryBaileysV7Service {
           };
           groupErrors.push(gerr);
           groupReport.push({
-            jid: gj, name: this._groupDisplayName(gj), status: 'error', code: gerr.code,
+            jid: gj, name: this._groupDisplayName(gj, op.groupNames), status: 'error', code: gerr.code,
             message: gerr.message, retryable: gerr.retryable
           });
           this.log(`Falha ao resolver participantes de ${gj} [${gerr.code}]: ${gerr.message}${gerr.retryable ? ' (recuperável — já retentado)' : ' (erro permanente de permissão/acesso)'}`, 'warn');
@@ -2398,6 +2618,10 @@ module.exports = {
   derivePublicationType,
   loadStoryOps,
   saveStoryOps,
+  appendStoryOpAudit,
+  readStoryOpAudit,
+  onStoryOpUpdate,
+  notifyStoryOpUpdate,
   storyMediaFingerprint,
   _resetInstanceForTests
 };
