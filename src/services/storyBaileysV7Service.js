@@ -448,6 +448,11 @@ function loadStoryOps() {
  * Retorno: { ok: true } em sucesso; { ok: false, error } em falha
  * de I/O (não lança exceção — chamadores verificam .ok antes de
  * notificar).
+ *
+ * Windows: renameSync é transitório-frágil (EPERM/EBUSY/EACCES por
+ * Defender/indexer) — _renameWithRetry faz backoff 10/30/90/270ms
+ * (busy-wait síncrono) e, esgotado, cai em fallback copy+rm com o
+ * tmp preservado em falha total. POSIX faz rename direto, sem retry.
  */
 function saveStoryOps(ops) {
   // Premissa de concorrência: toda sequência load→modify→save é
@@ -478,7 +483,35 @@ function saveStoryOps(ops) {
       fs.writeFileSync(fd, JSON.stringify(ops, null, 2), 'utf8');
       fs.fsyncSync(fd);
     } finally { fs.closeSync(fd); }
-    fs.renameSync(STORY_OPS_TMP, STORY_OPS_FILE);
+    try {
+      const rr = _renameWithRetry(STORY_OPS_TMP, STORY_OPS_FILE);
+      if (rr.retried) {
+        appendStoryOpAudit({
+          type: 'op_save_retried', attempts: rr.attempts,
+          delays: RENAME_DELAYS.slice(0, rr.attempts - 1), opCount: ids.length
+        });
+      }
+    } catch (renameErr) {
+      // Fallback Windows: rename esgotado em erro transitório → copia
+      // tmp→dest + remove tmp. O tmp já contém o JSON completo; a
+      // janela não-atômica é mínima e auditada. Em falha de copy o
+      // dest original fica intacto e o tmp é PRESERVADO p/ diagnóstico.
+      if (process.platform === 'win32' && RENAME_TRANSIENT.has(renameErr.code)) {
+        try {
+          fs.copyFileSync(STORY_OPS_TMP, STORY_OPS_FILE);
+          fs.rmSync(STORY_OPS_TMP, { force: true });
+          appendStoryOpAudit({ type: 'op_save_fallback', opCount: ids.length });
+        } catch (copyErr) {
+          appendStoryOpAudit({
+            type: 'op_save_error', scope: 'rename_fallback_failed',
+            opCount: ids.length, error: String(copyErr && copyErr.message || copyErr)
+          });
+          return { ok: false, error: copyErr };
+        }
+      } else {
+        throw renameErr;
+      }
+    }
     return { ok: true };
   } catch (err) {
     return { ok: false, error: err };
@@ -497,6 +530,43 @@ function notifyStoryOpUpdate(payload) {
   for (const cb of [..._opUpdateListeners]) {
     try { cb(payload); } catch (err) { /* listener nunca quebra o fluxo */ }
   }
+}
+
+// renameSync no Windows falha TRANSITORIAMENTE (EPERM/EBUSY/EACCES)
+// quando Defender/indexer segura o destino recém-escrito — causa do
+// flake observado na suíte. Backoff total < 400ms; sleep é busy-wait
+// síncrono (premissa: saveStoryOps não pode await — Atomics.wait
+// lança na main thread e setTimeout é async).
+function spinSleep(ms) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) { /* spin */ }
+}
+let _renameSleep = spinSleep;
+// Apenas testes — injeta sleep para não esperar o backoff real.
+function _setRenameSleepForTests(fn) {
+  _renameSleep = typeof fn === 'function' ? fn : spinSleep;
+}
+const RENAME_TRANSIENT = new Set(['EPERM', 'EBUSY', 'EACCES']);
+const RENAME_DELAYS = [10, 30, 90, 270];
+
+// Retorna { attempts, retried } ou lança o erro não-transitório/último.
+function _renameWithRetry(tmp, dest) {
+  if (process.platform !== 'win32') {
+    fs.renameSync(tmp, dest);
+    return { attempts: 1, retried: false };
+  }
+  let lastErr;
+  for (let i = 0; i <= RENAME_DELAYS.length; i++) {
+    try {
+      fs.renameSync(tmp, dest);
+      return { attempts: i + 1, retried: i > 0 };
+    } catch (err) {
+      lastErr = err;
+      if (!RENAME_TRANSIENT.has(err.code) || i === RENAME_DELAYS.length) throw err;
+      _renameSleep(RENAME_DELAYS[i]);
+    }
+  }
+  throw lastErr;
 }
 
 // Estados canônicos da operação — vocabulário da máquina de estados
@@ -2622,6 +2692,7 @@ module.exports = {
   readStoryOpAudit,
   onStoryOpUpdate,
   notifyStoryOpUpdate,
+  _setRenameSleepForTests,
   storyMediaFingerprint,
   _resetInstanceForTests
 };

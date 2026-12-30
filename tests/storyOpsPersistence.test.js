@@ -162,6 +162,91 @@ test('setStoryVisualConfirmation emite evento com visualConfirmation', () => {
   } finally { off(); }
 });
 
+// ---------- P5-fix: renameSync transitório no Windows ----------
+function withRenameMock(impl, fn) {
+  const origRename = fs.renameSync;
+  const origCopy = fs.copyFileSync;
+  fs.renameSync = impl(origRename);
+  if (fn.copyImpl) fs.copyFileSync = fn.copyImpl(origCopy);
+  svc._setRenameSleepForTests(() => {}); // sem espera real
+  try { return fn.run(); }
+  finally {
+    fs.renameSync = origRename;
+    fs.copyFileSync = origCopy;
+    svc._setRenameSleepForTests(null);
+  }
+}
+
+test('rename transitório: 2x EPERM → 3ª tentativa sucede, audit op_save_retried', () => {
+  let calls = 0;
+  const res = withRenameMock(
+    (orig) => (a, b) => { calls++; if (calls <= 2) { const e = new Error('EPERM'); e.code = 'EPERM'; throw e; } return orig(a, b); },
+    {
+      run: () => saveStoryOps({ opR: { opId: 'opR', stage: 'completed' } }),
+      copyImpl: null
+    }
+  );
+  assert.deepStrictEqual(res, { ok: true });
+  assert.strictEqual(calls, 3, '3 tentativas de rename');
+  assert.ok(loadStoryOps().ops.opR, 'op persistida');
+  const audit = fs.readFileSync(path.join(DATA_DIR, 'story-ops-audit.jsonl'), 'utf8');
+  assert.ok(audit.includes('"op_save_retried"'), 'audit registrou retry');
+  assert.ok(audit.includes('"attempts":3'));
+});
+
+test('rename sempre EPERM → fallback copy+rm: ok, tmp removido, audit op_save_fallback', () => {
+  const eperm = () => { const e = new Error('EPERM'); e.code = 'EPERM'; return e; };
+  const res = withRenameMock(
+    () => () => { throw eperm(); },
+    {
+      run: () => saveStoryOps({ opF: { opId: 'opF', stage: 'completed' } }),
+      copyImpl: null
+    }
+  );
+  assert.deepStrictEqual(res, { ok: true });
+  assert.strictEqual(fs.existsSync(OPS_TMP), false, 'tmp removido após copy');
+  assert.ok(loadStoryOps().ops.opF, 'dest atualizado via copy');
+  const audit = fs.readFileSync(path.join(DATA_DIR, 'story-ops-audit.jsonl'), 'utf8');
+  assert.ok(audit.includes('"op_save_fallback"'), 'audit registrou fallback');
+});
+
+test('rename EPERM + copy EACCES → {ok:false}, tmp preservado, dest intacto, audit rename_fallback_failed', () => {
+  const eperm = () => { const e = new Error('EPERM'); e.code = 'EPERM'; return e; };
+  const eacces = () => { const e = new Error('EACCES'); e.code = 'EACCES'; return e; };
+  // Estado inicial válido no dest.
+  saveStoryOps({ opOld: { opId: 'opOld', stage: 'completed' } });
+  const before = fs.readFileSync(OPS_FILE, 'utf8');
+  const res = withRenameMock(
+    () => () => { throw eperm(); },
+    {
+      run: () => saveStoryOps({ opOld: { opId: 'opOld', stage: 'failed' }, opNew: { opId: 'opNew' } }),
+      copyImpl: (orig) => (a, b) => { if (a === OPS_TMP) throw eacces(); return orig(a, b); }
+    }
+  );
+  assert.strictEqual(res.ok, false);
+  assert.ok(res.error instanceof Error);
+  assert.ok(fs.existsSync(OPS_TMP), 'tmp PRESERVADO em falha total');
+  assert.strictEqual(fs.readFileSync(OPS_FILE, 'utf8'), before, 'dest original intacto');
+  const audit = fs.readFileSync(path.join(DATA_DIR, 'story-ops-audit.jsonl'), 'utf8');
+  assert.ok(audit.includes('rename_fallback_failed'), 'audit registrou falha total');
+});
+
+test('guarda de plataforma: POSIX faz rename direto, sem retry', () => {
+  const origPlatform = process.platform;
+  let calls = 0;
+  Object.defineProperty(process, 'platform', { value: 'linux', configurable: true });
+  try {
+    const res = withRenameMock(
+      (orig) => (a, b) => { calls++; const e = new Error('EPERM'); e.code = 'EPERM'; throw e; },
+      { run: () => saveStoryOps({ opP: { opId: 'opP' } }) }
+    );
+    assert.strictEqual(res.ok, false, 'POSIX não tem fallback nem retry');
+    assert.strictEqual(calls, 1, 'uma única tentativa — sem retry em POSIX');
+  } finally {
+    Object.defineProperty(process, 'platform', { value: origPlatform, configurable: true });
+  }
+});
+
 test('confirmação rejeitada (stage inválido) NÃO emite evento', () => {
   const { onStoryOpUpdate } = require('../src/services/storyBaileysV7Service');
   const hist = require('../src/services/storyHistory');
