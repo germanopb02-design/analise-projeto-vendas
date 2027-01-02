@@ -294,22 +294,40 @@
 
 #tab-accounts .account-stats > span {
   display: flex;
-  min-width: 48px;
-  min-height: 42px;
+  min-width: 52px;
+  min-height: 46px;
   flex-shrink: 0;
   align-items: center;
   justify-content: center;
   flex-direction: column;
-  gap: 1px;
-  padding: 5px 8px;
+  gap: 2px;
+  padding: 6px 10px;
   border: 1px solid var(--border);
   border-radius: 9px;
   background: var(--surface-3);
 }
 
-#tab-accounts .account-stats small { color: var(--muted-2); font-size: 8px; white-space: nowrap; }
-#tab-accounts .account-stats strong { color: var(--text); font-size: 14px; font-variant-numeric: tabular-nums; }
-#tab-accounts .account-actions { gap: 9px; padding-top: 1px; }
+#tab-accounts .account-stats small {
+  color: var(--muted-2);
+  font-size: 9px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+#tab-accounts .account-stats strong { color: var(--text); font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
+#tab-accounts .account-actions {
+  gap: 9px;
+  padding-top: 1px;
+  /* A linha de ações tem até 5 itens (QR + principal/divulgação + select
+     de função + Recadastrar + remover) — sem wrap o conteúdo excede o
+     card e o último botão sai cortado fora da viewport. */
+  flex-wrap: wrap;
+}
+
+#tab-accounts .account-actions .btn { flex: 1 1 150px; }
+#tab-accounts .account-actions .account-role-select { flex: 1 1 140px; max-width: none; height: 32px; }
+#tab-accounts .account-actions .account-divulgar { flex: 1 1 150px; }
 
 #tab-accounts .account-actions .btn-open-session {
   height: 38px;

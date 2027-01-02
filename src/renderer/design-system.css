@@ -151,7 +151,7 @@ svg { flex-shrink: 0; }
 .metrics { grid-template-columns: repeat(3, minmax(102px, 124px)); gap: 8px; }
 .metric { height: 44px; padding: 0 12px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-2); box-shadow: var(--shadow-sm); }
 .metric-label { color: var(--muted-2); font-size: 9px; font-weight: 700; letter-spacing: .065em; }
-.metric-value { font-size: 14px; font-weight: 700; }
+.metric-value { font-size: 15px; font-weight: 700; }
 .topbar-actions { gap: 8px; }
 .context-toggle, .theme-btn { border-radius: var(--radius-sm); }
 .context-toggle { height: 36px; padding: 0 13px; gap: 7px; border-color: var(--ctx-border); background: var(--ctx-soft); color: var(--ctx); font-size: 12px; font-weight: 700; }
@@ -1873,4 +1873,55 @@ button.btn:disabled {
 .metric { padding: 8px 14px; }
 @media (max-width: 1000px) {
   .metric { padding: 8px 10px; }
+}
+
+/* ================================================================
+   POLISH — micro-interações e feedback (só refinamento visual)
+   Reusa tokens existentes: --motion-fast/--motion-med,
+   --ease-out-soft, --ctx*, --shadow-*, --border.
+   ================================================================ */
+
+/* Pulso sutil no dot de status "Conectado" — sinal de vida sem distrair. */
+@keyframes uiStatusPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50%      { opacity: 0.55; transform: scale(0.82); }
+}
+.status-badge.is-connected::before {
+  animation: uiStatusPulse 1.8s var(--ease-out-soft) infinite;
+}
+
+/* Transições de cor/fundo em badges e tabs — hover/active deixam de
+   ser instantâneos. */
+.status-badge,
+.badge-status {
+  transition: color var(--motion-fast) ease, background-color var(--motion-fast) ease,
+              border-color var(--motion-fast) ease;
+}
+.tab {
+  transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease,
+              border-color var(--motion-fast) ease;
+}
+
+/* Elevação sutil no hover de botões neutros (primary/danger já têm
+   sombra própria — não sobrescrever). */
+.btn-ghost:hover:not(:disabled),
+.btn-secondary:hover:not(:disabled) {
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14);
+}
+
+/* Linha de conversa já tem hover de fundo; ganha transição de cor
+   para não "piscar" ao mover o mouse rápido. */
+#tab-conversations .conv-item {
+  transition: background-color var(--motion-fast) ease;
+}
+
+/* Cards interativos da aba Contas já têm lift próprio; estende a
+   mesma linguagem de transição aos demais painéis clicáveis. */
+.account-card,
+.sales-target,
+.sales-msg-option,
+.story-group-item {
+  transition-property: border-color, box-shadow, background-color, transform;
+  transition-duration: var(--motion-fast);
+  transition-timing-function: var(--ease-out-soft);
 }
