@@ -46,7 +46,8 @@ test('indicativo Conta de divulgação é badge pill, não botão desabilitado',
 test('selo de política marca conta de divulgação não-principal de vendas', () => {
   const html = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'renderer.js'), 'utf8');
   assert.match(html, /policy-badge/, 'renderer deve exibir selo policy-badge');
-  assert.match(html, /sem m[ií]dia autom[aá]tica em grupos/i, 'selo descreve o escopo: restrição só em grupos');
+  assert.match(html, /Proteção anti-ban ativa/i, 'selo visível identifica a proteção');
+  assert.match(html, /m[ií]dia em grupos/i, 'tooltip descreve o escopo: restrição só em grupos');
   assert.match(html, /envio de m[ií]dia ao destinat/i, 'selo reforça que envio segue normal');
   const badge = rule(stylesCss, '.policy-badge');
   assert.match(badge, /border-radius:\s*999px/, 'selo segue formato pill');
