@@ -1227,6 +1227,59 @@ btnThemeDark.addEventListener('click', () => {
   appendLog({ type: 'info', module: 'Sistema', message: 'Tema alterado para escuro.' });
 });
 
+// ============ TOASTS ============
+// Feedback efêmero de ações — complementar ao console ao vivo, que
+// permanece como registro persistente. Máx. 3 visíveis; clique dispensa.
+const TOAST_TYPES = ['success', 'error', 'info', 'warn'];
+function uiToast(message, type = 'info', durationMs = 3500) {
+  const text = String(message || '').trim();
+  if (!text) return;
+  let container = document.getElementById('toastContainer');
+  if (!container) {
+    container = document.createElement('div');
+    container.id = 'toastContainer';
+    container.className = 'toast-container';
+    container.setAttribute('role', 'status');
+    container.setAttribute('aria-live', 'polite');
+    document.body.appendChild(container);
+  }
+  // Dedupe: mesma mensagem+tipo em <1.5s é ruído (ex.: saves em debounce).
+  const now = Date.now();
+  const key = `${type}|${text}`;
+  if (container._lastToastKey === key && now - (container._lastToastAt || 0) < 1500) return;
+  container._lastToastKey = key;
+  container._lastToastAt = now;
+  while (container.children.length >= 3) container.firstElementChild.remove();
+  const el = document.createElement('div');
+  el.className = `toast toast--${TOAST_TYPES.includes(type) ? type : 'info'}`;
+  el.textContent = text;
+  container.appendChild(el);
+  void el.offsetWidth; // reflow p/ disparar a transição de entrada
+  el.classList.add('is-visible');
+  const dismiss = () => {
+    el.classList.remove('is-visible');
+    setTimeout(() => el.remove(), 220);
+  };
+  const timer = setTimeout(dismiss, durationMs);
+  el.addEventListener('click', () => { clearTimeout(timer); dismiss(); });
+}
+
+// Loading state de botão: bloqueia re-clique e mostra spinner até a
+// promise resolver. Restaura o disabled anterior — se outro código
+// (ex.: applyDispatcherState) mudou o estado durante o await, o caller
+// deve re-sincronizar depois (ver listener do btnSpamStart).
+async function withButtonLoading(btn, fn) {
+  if (!btn || btn.disabled) return;
+  btn.classList.add('is-loading');
+  btn.disabled = true;
+  try {
+    await fn();
+  } finally {
+    btn.classList.remove('is-loading');
+    btn.disabled = false;
+  }
+}
+
 // ============ CONTAS ============
 const accountProfileRefreshes = new Set();
 
@@ -1486,7 +1539,9 @@ function renderAccounts(accounts) {
       try {
         const res = await window.api.setAccountRole(acc.id, sel.value || null);
         if (!res || !res.success) {
-          appendLog({ message: `[Contas] ${res && res.error ? res.error : 'Falha ao classificar a conta.'}`, type: 'error' });
+          const errMsg = (res && res.error) ? res.error : 'Falha ao classificar a conta.';
+          appendLog({ message: `[Contas] ${errMsg}`, type: 'error' });
+          uiToast(errMsg, 'error');
           sel.value = prev;
           return;
         }
@@ -1503,10 +1558,12 @@ function renderAccounts(accounts) {
               : `Conta [${acc.name}] sem classificação — o backend bloqueia qualquer transmissão até ser classificada.`,
           type: 'success'
         });
+        uiToast('Função da conta atualizada.', 'success');
         renderAccounts((currentConfig && currentConfig.accounts) || accounts || []);
       } catch (err) {
         sel.value = prev;
         appendLog({ message: `[Contas] Falha ao classificar a conta: ${err && err.message ? err.message : err}`, type: 'error' });
+        uiToast(`Falha ao classificar a conta: ${err && err.message ? err.message : err}`, 'error');
       } finally {
         delete sel.dataset.busy;
       }
@@ -1546,10 +1603,13 @@ function renderAccounts(accounts) {
       try {
         const res = await window.api.resetAccountSession(acc.id);
         if (!res || !res.success) {
-          appendLog({ message: `[Contas] ${res && res.error ? res.error : 'Falha ao recadastrar a conta.'}`, type: 'error' });
+          const errMsg = (res && res.error) ? res.error : 'Falha ao recadastrar a conta.';
+          appendLog({ message: `[Contas] ${errMsg}`, type: 'error' });
+          uiToast(errMsg, 'error');
           return;
         }
         appendLog({ message: `[Contas] [${acc.name}] pronta para recadastro — abra "WhatsApp / QR" e escaneie o novo código.`, type: 'success' });
+        uiToast(`[${acc.name}] pronta para recadastro — escaneie o novo QR.`, 'success');
         currentConfig = await window.api.getConfig();
         renderAccounts(currentConfig.accounts || []);
       } finally {
@@ -1564,6 +1624,7 @@ function renderAccounts(accounts) {
       currentConfig = await window.api.getConfig();
       renderAccounts(currentConfig.accounts || []);
       appendLog({ message: `Conta [${acc.name}] removida.`, type: 'warn' });
+      uiToast(`Conta [${acc.name}] removida.`, 'warn');
     });
 
     accountsGrid.appendChild(card);
@@ -3759,6 +3820,7 @@ async function flushSalesSave() {
     }
   } catch (err) {
     appendLog({ message: `[Vendas] Falha ao salvar produto: ${err.message}`, type: 'error' });
+    uiToast(`Falha ao salvar produto: ${err.message}`, 'error');
     return;
   }
 
@@ -3777,6 +3839,7 @@ async function flushSalesSave() {
     message: `[Vendas] Produto ${isEdit ? 'atualizado' : 'salvo'}: "${snippet}" — categoria ${item.category === 'story' ? 'Story' : 'Grupo'}, ${photos.length} foto(s). Total salvo: ${salesItems.length}.`,
     type: 'success'
   });
+  uiToast(`Produto ${isEdit ? 'atualizado' : 'salvo'}.`, 'success');
   const saveBtn = btnSaveSalesMsg || btnSaveMessage;
   if (saveBtn) {
     const prev = saveBtn.textContent;
@@ -4014,6 +4077,7 @@ btnSaveMessage.addEventListener('click', () => {
   saveDraft();
   updateSaveMessageState();
   appendLog({ message: `Mensagem salva como Variação ${messageVariations.length} e removida do campo principal.`, type: 'success' });
+  uiToast(`Mensagem salva como Variação ${messageVariations.length}.`, 'success');
 });
 
 if (btnSaveSalesMsg) {
@@ -4023,7 +4087,7 @@ if (btnSaveSalesMsg) {
   });
 }
 
-btnRetryErrors.addEventListener('click', async () => {
+btnRetryErrors.addEventListener('click', () => withButtonLoading(btnRetryErrors, async () => {
   const errorCount = currentQueue.filter(i => normalizeStatus(i.status) === 'erro').length;
   if (!errorCount) {
     appendLog({ message: 'Nenhum item com status Erro para reenviar.', type: 'info' });
@@ -4033,28 +4097,28 @@ btnRetryErrors.addEventListener('click', async () => {
   currentQueue = await window.api.retryErrorQueueItems();
   renderQueue(currentQueue);
   appendLog({ message: `${errorCount} ${errorCount === 1 ? 'item retornou' : 'itens retornaram'} para Pendente na fila.`, type: 'success' });
-});
+}));
 
-btnClearCompleted.addEventListener('click', async () => {
+btnClearCompleted.addEventListener('click', () => withButtonLoading(btnClearCompleted, async () => {
   if (!confirm('Remover os itens concluídos (Enviado/Erro) da fila?')) return;
   currentQueue = await window.api.clearCompletedQueue();
   renderQueue(currentQueue);
   appendLog({ message: 'Itens concluídos removidos da fila.', type: 'warn' });
-});
+}));
 
-btnResetQueue.addEventListener('click', async () => {
+btnResetQueue.addEventListener('click', () => withButtonLoading(btnResetQueue, async () => {
   if (!confirm('Resetar o status de todos os contatos para Pendente?')) return;
   currentQueue = await window.api.resetQueueStatuses();
   renderQueue(currentQueue);
   appendLog({ message: 'Todos os contatos da fila foram marcados como Pendente.' });
-});
+}));
 
-btnClearQueue.addEventListener('click', async () => {
+btnClearQueue.addEventListener('click', () => withButtonLoading(btnClearQueue, async () => {
   if (!confirm('Limpar completamente a fila de contatos?')) return;
   currentQueue = await window.api.clearQueue();
   renderQueue(currentQueue);
   appendLog({ message: 'Fila limpa com sucesso.', type: 'warn' });
-});
+}));
 
 // ============ CONFIGURAÇÕES ============
 function updateCharPreview() {
@@ -8607,7 +8671,11 @@ async function dispatcherStart() {
   }
   const res = await window.api.startDispatcher();
   if (!res.success) {
-    appendLog({ message: res.message || 'Não foi possível iniciar o disparo.', type: 'error' });
+    const errMsg = res.message || 'Não foi possível iniciar o disparo.';
+    appendLog({ message: errMsg, type: 'error' });
+    uiToast(errMsg, 'error');
+  } else {
+    uiToast('Disparo iniciado.', 'success');
   }
   await checkDispatcherState();
 }
@@ -8627,7 +8695,11 @@ async function dispatcherStop() {
   await checkDispatcherState();
 }
 
-[btnStart, btnSpamStart].forEach(b => b && b.addEventListener('click', dispatcherStart));
+// .finally re-sincroniza o disabled: applyDispatcherState é o dono do
+// estado "running" e pode ter reabilitado/bloqueado o botão durante o await.
+[btnStart, btnSpamStart].forEach(b => b && b.addEventListener('click', () => {
+  withButtonLoading(b, dispatcherStart).finally(() => { checkDispatcherState().catch(() => {}); });
+}));
 [btnPause, btnSpamPause].forEach(b => b && b.addEventListener('click', dispatcherPauseToggle));
 [btnStop, btnSpamStop].forEach(b => b && b.addEventListener('click', dispatcherStop));
 

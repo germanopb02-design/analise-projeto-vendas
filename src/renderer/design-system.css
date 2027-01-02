@@ -1925,3 +1925,87 @@ button.btn:disabled {
   transition-duration: var(--motion-fast);
   transition-timing-function: var(--ease-out-soft);
 }
+
+/* ============ TIER 1 — Toasts ============ */
+/* Container fixo no canto inferior direito; pointer-events none para não
+   bloquear a UI — cada toast reabilita eventos no próprio elemento. */
+.toast-container {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 4000;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-end;
+  pointer-events: none;
+}
+.toast {
+  pointer-events: auto;
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  max-width: 340px;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  border-left-width: 3px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.4;
+  box-shadow: var(--elev-pop);
+  cursor: pointer;
+  opacity: 0;
+  transform: translateY(8px);
+  transition: opacity var(--motion-med) ease, transform var(--motion-med) var(--ease-out-soft);
+}
+.toast.is-visible { opacity: 1; transform: translateY(0); }
+.toast::before {
+  content: "";
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  margin-top: 5px;
+  border-radius: 50%;
+  background: var(--muted-2);
+}
+.toast--success { border-left-color: var(--success); }
+.toast--success::before { background: var(--success); }
+.toast--error { border-left-color: var(--danger); }
+.toast--error::before { background: var(--danger); }
+.toast--warn { border-left-color: var(--warning); }
+.toast--warn::before { background: var(--warning); }
+.toast--info { border-left-color: var(--info); }
+.toast--info::before { background: var(--info); }
+
+/* ============ TIER 1 — Button loading ============ */
+/* Spinner CSS-only: texto some (color transparent) e um anel gira no
+   centro. pointer-events none reforça a trava do disabled. */
+.btn.is-loading {
+  position: relative;
+  color: transparent !important;
+  pointer-events: none;
+  cursor: wait;
+}
+.btn.is-loading::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 14px;
+  height: 14px;
+  margin: -7px 0 0 -7px;
+  border: 2px solid var(--text);
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: uiBtnSpin 800ms linear infinite;
+}
+/* O texto fica transparente durante o loading — a cor do spinner é
+   definida por variante (currentColor não serve aqui). */
+.btn-primary.is-loading::after { border-color: #fff; border-top-color: transparent; }
+.btn-danger.is-loading::after,
+.btn-danger-outline.is-loading::after { border-color: var(--danger); border-top-color: transparent; }
+@keyframes uiBtnSpin {
+  to { transform: rotate(360deg); }
+}

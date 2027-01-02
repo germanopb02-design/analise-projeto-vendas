@@ -9,6 +9,12 @@ _lifeLog('main.js:start', `argv=${process.argv.slice(1).join('|')} execPath=${pr
 process.on('exit', c => _lifeLog('process.exit', `code=${c}`));
 process.on('uncaughtException', e => _lifeLog('uncaughtException', String(e && e.stack || e).slice(0, 500)));
 const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
+// CDP opt-in para auditoria de performance (não ativo em prod):
+// só liga com DEBUG_CDP=1 no ambiente; loopback para não expor na rede.
+if (process.env.DEBUG_CDP === '1') {
+  app.commandLine.appendSwitch('remote-debugging-port', '9222');
+  app.commandLine.appendSwitch('remote-debugging-address', '127.0.0.1');
+}
 app.on('will-quit', () => _lifeLog('app.will-quit'));
 app.on('before-quit', () => _lifeLog('app.before-quit'));
 app.on('window-all-closed', () => _lifeLog('app.window-all-closed'));
@@ -198,6 +204,15 @@ function accountBelongsToContext(accountId, context = activeContext) {
   return accountsForContext(context).some(account => account.id === accountId);
 }
 
+// Cache do grafo de comunidades: collectCommunityTargets relia
+// groupLinksStore+chatQuarantine a CADA get-conversations/notify —
+// os alvos mudam devagar (links importados, quarentenas), então 30s de
+// TTL é folga de sobra; threads quarentenadas seguem filtradas pelo
+// chatQuarantine.isQuarantined (não cacheado) na mesma passada.
+let _communityTargetsCache = null;
+let _communityTargetsCacheTs = 0;
+const COMMUNITY_TARGETS_TTL_MS = 30000;
+
 function threadsForContext(context = activeContext) {
   // O arquivo do contexto É a fronteira do isolamento: threads de contas
   // removidas/desconectadas continuam salvas e VISÍVEIS para consulta —
@@ -212,7 +227,15 @@ function threadsForContext(context = activeContext) {
   // reidrata no renderer, mesmo com "0 saída(s) pendente(s)" no sync.
   let communityTargets = null;
   if (context === 'vendas') {
-    try { communityTargets = collectCommunityTargets('vendas', { includePersisted: false }); } catch (e) { communityTargets = null; }
+    if (_communityTargetsCache && (Date.now() - _communityTargetsCacheTs) < COMMUNITY_TARGETS_TTL_MS) {
+      communityTargets = _communityTargetsCache;
+    } else {
+      try {
+        communityTargets = collectCommunityTargets('vendas', { includePersisted: false });
+        _communityTargetsCache = communityTargets;
+        _communityTargetsCacheTs = Date.now();
+      } catch (e) { communityTargets = null; }
+    }
   }
   return rows
     .filter(t => {

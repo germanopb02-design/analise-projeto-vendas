@@ -52,6 +52,7 @@ function contextForAccount(accountId) {
 
 function setAccountContexts(accounts = []) {
   _accountContexts.clear();
+  invalidateListThreadsCache();
   for (const account of Array.isArray(accounts) ? accounts : []) {
     if (account && account.id) _accountContexts.set(String(account.id), normalizeContext(account.context));
   }
@@ -113,7 +114,17 @@ function hasThreadsInContext(accountId, context) {
 // A escrita é assíncrona e serializada por arquivo: JSON.stringify continua no
 // main, mas o I/O de disco sai do loop — sem o engasgo de writeFileSync em
 // arquivos de vários MB a cada rajada de sincronização.
+// Cache da lista materializada: listThreads é chamado a cada notify do
+// monitor (~700ms durante sync) e por vários handlers IPC, e refazia
+// map+sort de todas as threads toda vez. Toda mutação do store passa por
+// scheduleSave — invalidar ali cobre upsert/delete/rename/pin/read/etc.
+// sem precisar caçar cada call-site. Entre rajadas de sync (maioria do
+// tempo) o cache responde em ~0ms.
+const _listThreadsCache = new Map(); // "accountId|context" -> DTO[]
+function invalidateListThreadsCache() { _listThreadsCache.clear(); }
+
 function scheduleSave(store) {
+  invalidateListThreadsCache();
   const entry = [..._stores.values()].find(item => item.data === store);
   if (!entry) return;
   entry.dirty = true;
@@ -127,7 +138,11 @@ function scheduleSave(store) {
       // Garantia final antes do stringify: nenhuma escrita reintroduz
       // mediaSrc base64 no arquivo — o payload canônico é o media-cache.
       try { stripPersistedMediaData(entry.data && entry.data.threads); } catch (e) { /* best-effort */ }
-      const payload = JSON.stringify(entry.data, null, 2);
+      // Compacto (sem indent): o pretty-print "null, 2" inflava o CPU do
+      // stringify em ~20-40% e o arquivo em ~30% — num store de dezenas de
+      // MB salvando a cada rajada, isso era bloqueio puro de main thread.
+      // JSON.parse lê compacto igual; .bak antigos (pretty) seguem válidos.
+      const payload = JSON.stringify(entry.data);
       // Escrita atômica + backup rotativo: writeFile direto pode ser cortado
       // por um kill no meio do I/O (20+ MB levam tempo) — JSON truncado no
       // próximo load apaga threads, fixações e nomes. .tmp + rename é atômico
@@ -1108,6 +1123,9 @@ function markHistoryComplete(accountId, contactPhone, complete) {
 }
 
 function listThreads(accountId, context) {
+  const cacheKey = `${accountId || '*'}|${context === undefined ? '' : String(context)}`;
+  const cached = _listThreadsCache.get(cacheKey);
+  if (cached) return cached.slice();
   const stores = accountId
     ? [loadStore(accountId)]
     : context
@@ -1116,7 +1134,7 @@ function listThreads(accountId, context) {
   let threads = stores.flatMap(store => Object.values(store.threads));
   if (accountId) threads = threads.filter(t => t.accountId === accountId);
   // Mais recentes no topo da lista, usando somente atividade de mensagem.
-  return threads
+  const result = threads
     .map(t => {
       const store = loadStore(t.accountId);
       if (syncReplyState(t)) scheduleSave(store);
@@ -1158,6 +1176,8 @@ function listThreads(accountId, context) {
     // Fixadas sempre primeiro (sem limite), depois a ordenação por atividade.
     .sort((a, b) => ((Number(b.pinnedAt) > 0) - (Number(a.pinnedAt) > 0))
       || b.lastActivityTs - a.lastActivityTs || String(a.key).localeCompare(String(b.key)));
+  _listThreadsCache.set(cacheKey, result);
+  return result.slice();
 }
 
 // Contagem leve para o app-state: não materializa DTOs nem ordena — o
