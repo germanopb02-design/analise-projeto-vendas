@@ -495,7 +495,7 @@ test('Stories: QR é 100% sob demanda — nenhum auto-pair ao abrir a aba/boot',
 });
 
 test('boot escalona restore com jitter e atrasa o monitor (sem evaluate sem resposta)', () => {
-  assert.match(mainSrc, /restoreDelay = 3500 \+ Math\.floor\(Math\.random\(\) \* 2500\)/);
+  assert.match(mainSrc, /restoreDelay = 20000 \+ Math\.floor\(Math\.random\(\) \* 10000\)/);
   assert.match(mainSrc, /setTimeout\(\(\) => \{ try \{ conversationMonitor\.start\(\)/);
   assert.match(mainSrc, /\}, 12000\)/);
 });

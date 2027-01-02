@@ -1255,9 +1255,12 @@ app.whenReady().then(async () => {
       if (acc.status !== st) updateAccountStatus(acc.id, st);
       if (saved) {
         if (restoreDelay) await new Promise(r => setTimeout(r, restoreDelay));
-        // Jitter no escalonamento: intervalo fixo sincronizava as quedas
-        // de página das contas — defasagem aleatória evita o burst.
-        restoreDelay = 3500 + Math.floor(Math.random() * 2500);
+        // Stagger de boot: intervalo curto sincronizava o pico de sync das
+        // contas (3 Chromium + backfill + scan + saves de store no mesmo
+        // event loop = sync storm que congelava o app por ~15-20min em
+        // 02/01). 20-30s entre contas deixa cada sessão assentar antes da
+        // próxima entrar — a última fica pronta ~1min após o boot.
+        restoreDelay = 20000 + Math.floor(Math.random() * 10000);
         instanceManager.openInstance(acc, true).catch(err => {
           sendLogToUI({
             timestamp: new Date().toLocaleTimeString(),

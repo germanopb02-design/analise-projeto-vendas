@@ -110,7 +110,8 @@ function hasThreadsInContext(accountId, context) {
   return !!id && Object.values((store && store.threads) || {}).some(t => t && String(t.accountId) === id);
 }
 
-// Salva de forma debounced — no máximo 1 gravação a cada 2s por categoria.
+// Salva de forma debounced — no máximo 1 gravação a cada 2s por categoria
+// (10s durante rajadas de catch-up; ver throttle adaptativo abaixo).
 // A escrita é assíncrona e serializada por arquivo: JSON.stringify continua no
 // main, mas o I/O de disco sai do loop — sem o engasgo de writeFileSync em
 // arquivos de vários MB a cada rajada de sincronização.
@@ -123,12 +124,28 @@ function hasThreadsInContext(accountId, context) {
 const _listThreadsCache = new Map(); // "accountId|context" -> DTO[]
 function invalidateListThreadsCache() { _listThreadsCache.clear(); }
 
+// Throttle adaptativo: durante catch-up (sync/backfill pós-boot ou
+// reconexão) as mutações re-agendam saves em rajada e cada gravação
+// custa um JSON.stringify de ~13MB na main thread — em 02/01 isso
+// sozinho congelava o event loop por ~15-20min. Se os ciclos de save
+// se repetem com gap curto por várias janelas seguidas, o debounce
+// sobe para 10s; quando a demanda cessa por >12s, volta a 2s.
+const SAVE_DEBOUNCE_MS = 2000;
+const SAVE_DEBOUNCE_STORM_MS = 10000;
+const SAVE_STORM_WINDOW_MS = 12000;
+const SAVE_STORM_STREAK = 5;
+
 function scheduleSave(store) {
   invalidateListThreadsCache();
   const entry = [..._stores.values()].find(item => item.data === store);
   if (!entry) return;
   entry.dirty = true;
   if (entry.timer) return;
+  const now = Date.now();
+  const gap = now - (entry.lastSaveWindowAt || 0);
+  entry.saveStreak = (gap > 0 && gap < SAVE_STORM_WINDOW_MS) ? (entry.saveStreak || 0) + 1 : 0;
+  entry.lastSaveWindowAt = now;
+  const debounceMs = (entry.saveStreak || 0) >= SAVE_STORM_STREAK ? SAVE_DEBOUNCE_STORM_MS : SAVE_DEBOUNCE_MS;
   entry.timer = setTimeout(() => {
     entry.timer = null;
     if (!entry.dirty) return;
@@ -167,7 +184,7 @@ function scheduleSave(store) {
         });
       entry.writing = write;
     } catch (error) { /* a próxima operação tenta novamente */ }
-  }, 2000);
+  }, debounceMs);
 }
 
 function threadKey(accountId, contactPhone) {

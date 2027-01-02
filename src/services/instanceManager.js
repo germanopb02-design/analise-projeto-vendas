@@ -135,17 +135,19 @@ Get-CimInstance Win32_Process | ForEach-Object {
       const timer = setTimeout(() => {
         this.relaunchTimers.delete(accountId);
         this.openInstance(account, true).catch(err => {
-          this.log(`Falha ao manter sessão de [${name} · ${accountId}] em segundo plano: ${err.message}${err && err.code ? ` (código ${err.code})` : ''} — ação: ${err && (err.code === 'PROFILE_IN_USE' || err.code === 'PROFILE_CHECK_FAILED') ? 'corrida de teardown do perfil — retry único em 20s' : 'aguardando próxima tentativa automática; sessão preservada'}.`, 'warn');
+          this.log(`Falha ao manter sessão de [${name} · ${accountId}] em segundo plano: ${err.message}${err && err.code ? ` (código ${err.code})` : ''} — ação: ${err && (err.code === 'PROFILE_IN_USE' || err.code === 'PROFILE_CHECK_FAILED') ? 'corrida de teardown do perfil — retry único em 60s' : 'aguardando próxima tentativa automática; sessão preservada'}.`, 'warn');
           // O fechamento do contexto antigo ainda está liberando o perfil:
           // PROFILE_IN_USE/ CHECK_FAILED numa corrida de teardown não pode
-          // enterrar a recuperação — agenda UMA nova tentativa em 20s.
+          // enterrar a recuperação — agenda UMA nova tentativa em 60s
+          // (teardown do Chromium sob carga pode passar de 20s; medido
+          // ~4-5min de perfil ocupado no incidente de 02/01).
           if (err && (err.code === 'PROFILE_IN_USE' || err.code === 'PROFILE_CHECK_FAILED')) {
             const retry = setTimeout(() => {
               this.relaunchTimers.delete(accountId);
               this.openInstance(account, true).catch(e2 => {
                 this.log(`Falha ao recuperar sessão de [${name} · ${accountId}] em segundo plano: ${e2.message} — ação: nova tentativa automática em 15min; sessão preservada no perfil.`, 'warn');
               });
-            }, 20000);
+            }, 60000);
             if (typeof retry.unref === 'function') retry.unref();
             this.relaunchTimers.set(accountId, retry);
           }
@@ -411,12 +413,32 @@ Get-CimInstance Win32_Process | ForEach-Object {
       accountId, inst.account || { id: accountId, name }, name, reason);
     const ctx = inst.context;
     if (ctx && typeof ctx.close === 'function') {
-      // Espera o teardown (com teto) para o openInstance não bater em
-      // PROFILE_IN_USE — e mesmo assim o retry de 20s cobre a corrida.
-      Promise.race([
-        Promise.resolve(ctx.close()).catch(() => {}),
-        new Promise(r => setTimeout(r, 10000))
-      ]).then(done, done);
+      // Espera o teardown REAL antes de agendar o relaunch: o teto fixo
+      // de 10s abandonava o ctx.close() no meio sob carga e o openInstance
+      // seguinte batia em PROFILE_IN_USE (perfil ocupado por minutos no
+      // incidente de 02/01). Agora, após o close (teto de 10s para o
+      // próprio close), confirma 0 processos no user-data-dir por até
+      // ~30s — o relaunch do PROFILE_IN_USE (60s) cobre o que escapar.
+      (async () => {
+        const sessionDir = this.ensureSessionDir(accountId);
+        await Promise.race([
+          Promise.resolve(ctx.close()).catch(() => {}),
+          new Promise(r => setTimeout(r, 10000))
+        ]);
+        const deadline = Date.now() + 30000;
+        for (;;) {
+          let pids = null;
+          try { pids = await this.processesUsingProfile(sessionDir); }
+          catch (e) { break; } // sem como confirmar → segue o fluxo antigo
+          if (!pids.length) break;
+          if (Date.now() >= deadline) {
+            this.log(`Reciclagem de [${name} · ${accountId}]: perfil ainda ocupado por ${pids.length} processo(s) após ~40s de teardown — relançando mesmo assim; a retentativa de PROFILE_IN_USE cobre a corrida.`, 'warn');
+            break;
+          }
+          await new Promise(r => setTimeout(r, 2000));
+        }
+        done();
+      })().catch(done);
     } else {
       done();
     }

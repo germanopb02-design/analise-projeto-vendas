@@ -982,7 +982,13 @@ class StoryBaileysV7Service {
         logger: silentLogger(),
         markOnlineOnConnect: false,
         syncFullHistory: false,
-        shouldSyncHistoryMessage: () => false
+        shouldSyncHistoryMessage: () => false,
+        // Defaults do Baileys (20s/30s) são curtos demais quando o event
+        // loop da main está sob sync storm: handshake/ping não completa
+        // em 20s e o servidor derruba com 408 timedOut. 60s cobre freezes
+        // de ~1min; keepAlive 15s detecta queda real mais rápido.
+        connectTimeoutMs: 60000,
+        keepAliveIntervalMs: 15000
       });
       this.sock = sock;
       sock.ev.on('creds.update', saveCreds);
