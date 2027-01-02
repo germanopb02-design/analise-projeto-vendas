@@ -301,7 +301,7 @@ svg { flex-shrink: 0; }
 #tab-accounts .account-detail-label { font-size: 10px; }
 #tab-accounts .account-name-input, #tab-accounts .account-phone-value { font-size: 14px; }
 #tab-accounts .account-stats > span { border-radius: var(--radius-md); background: var(--surface-3); }
-#tab-accounts .account-actions .btn-open-session { border-radius: var(--radius-sm); }
+#tab-accounts .account-actions .btn-open-session { border-radius: 9px; }
 
 /* Grupos e configuração de campanhas. */
 .groups-panel { border-radius: var(--radius-xl); }
@@ -2008,4 +2008,19 @@ button.btn:disabled {
 .btn-danger-outline.is-loading::after { border-color: var(--danger); border-top-color: transparent; }
 @keyframes uiBtnSpin {
   to { transform: rotate(360deg); }
+}
+
+/* ================================================================
+   ESCALA DE TAMANHOS - tokens de controles (padronizacao UI)
+   Valores espelham a escala ja usada por .btn/.btn-sm/.btn-xs/.badge.
+   ================================================================ */
+:root {
+  --btn-h-xs: 28px;
+  --btn-h-sm: 32px;
+  --btn-h-md: 36px;
+  --btn-h-lg: 40px;
+  --control-h: 36px;
+  --badge-h: 24px;
+  --icon-btn-size: 36px;
+  --row-gap: 8px;
 }

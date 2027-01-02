@@ -346,7 +346,7 @@
   width: 38px;
   height: 38px;
   flex: 0 0 38px;
-  border-radius: 10px;
+  border-radius: 9px;
 }
 
 #tab-accounts .account-actions .btn-remove-account:hover {
@@ -367,3 +367,43 @@
   #tab-accounts .account-stats { width: 100%; }
   #tab-accounts .account-stats > span { flex: 1; }
 }
+
+/* ================================================================
+   PADRONIZACAO DE TAMANHOS - aba Contas
+   Antes: acoes misturavam 32px (.btn-sm), 38px (QR/remover) e pill
+   32px; badges do topo variavam 20/24/25px; metricas ~46-60px.
+   Agora: tudo na escala --btn-h-md 36px / --badge-h 24px.
+   ================================================================ */
+
+/* Acoes: mesma altura em toda a linha (botoes, select, pill, icone). */
+#tab-accounts .account-actions { row-gap: var(--row-gap); }
+#tab-accounts .account-actions .btn { height: var(--btn-h-md); }
+#tab-accounts .account-actions .account-role-select { height: var(--control-h); }
+#tab-accounts .account-actions .account-divulgar { height: var(--btn-h-md); }
+#tab-accounts .account-actions .btn-remove-account {
+  width: var(--icon-btn-size);
+  height: var(--icon-btn-size);
+  flex: 0 0 var(--icon-btn-size);
+}
+
+/* Badges do topo: mesma altura (24px) - health-badge e o timer de
+   restricao nao tinham altura fixa e renderizavam fora da linha. */
+#tab-accounts .account-badges .status-badge,
+#tab-accounts .account-badges .principal-badge,
+#tab-accounts .account-badges .policy-badge,
+#tab-accounts .account-badges .health-badge { height: var(--badge-h); }
+#tab-accounts .account-badges .health-badge { display: inline-flex; align-items: center; }
+#tab-accounts .account-badges .account-restricted-timer { align-self: center; }
+
+/* Metricas "HOJE / ULTIMA HORA": caixa compacta (~40px, era ~50-60px). */
+#tab-accounts .account-stats > span {
+  min-height: 38px;
+  min-width: 48px;
+  gap: 1px;
+  padding: 4px 8px;
+}
+#tab-accounts .account-stats strong { line-height: 1.05; }
+
+/* Card um pouco mais compacto: padding e linhas de detalhe menores. */
+#tab-accounts .account-card { padding: 16px; }
+#tab-accounts .account-detail-row { padding: 10px 13px; }
